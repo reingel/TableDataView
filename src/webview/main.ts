@@ -439,6 +439,62 @@ function gotoColumn(colIdx: number): void {
     });
 }
 
+// ---- Bring a set of columns into view ----
+
+type Span = { start: number; end: number };
+
+// Where to scroll a viewport of `size` so it shows `spans` (positions in
+// scroll coordinates): all of them centred when they fit, else the window
+// holding the most of them whole (the earliest such window on a tie).
+function windowStart(spans: Span[], size: number): number {
+  const s = spans.slice().sort((a, b) => a.start - b.start);
+  const lo = s[0].start, hi = Math.max(...s.map(x => x.end));
+  if (hi - lo <= size) return (lo + hi) / 2 - size / 2;
+  let best = lo, bestCount = 0;
+  for (const a of s) {
+    const count = s.filter(x => x.start >= a.start && x.end <= a.start + size).length;
+    if (count > bestCount) { bestCount = count; best = a.start; }
+  }
+  return best;
+}
+
+// Scrolls the table horizontally and the Header panel vertically so the given
+// columns are in view (used after a saved selection is applied).
+function revealColumns(cols: number[]): void {
+  const container = document.getElementById('table-container')!;
+  const cRect = container.getBoundingClientRect();
+  // Columns sitting under the sticky row-number and first columns aren't visible.
+  const firstTh = document.querySelector<HTMLElement>('#header-row th[data-col-index="1"]');
+  const stickyW = firstTh ? firstTh.getBoundingClientRect().left - cRect.left + container.scrollLeft : 0;
+  const tableSpans: Span[] = [];
+  for (const c of cols) {
+    if (c === 0) continue; // the first column is pinned, always visible
+    const th = document.querySelector<HTMLElement>(`#header-row th[data-col-index="${c}"]`);
+    if (!th) continue;
+    const r = th.getBoundingClientRect();
+    const start = r.left - cRect.left + container.scrollLeft;
+    tableSpans.push({ start, end: start + r.width });
+  }
+  if (tableSpans.length > 0) {
+    const size = container.clientWidth - stickyW;
+    container.scrollLeft = Math.max(0, windowStart(tableSpans, size) - stickyW);
+  }
+
+  const list = document.getElementById('header-panel-list');
+  if (list && list.clientHeight > 0) {
+    const lRect = list.getBoundingClientRect();
+    const listSpans: Span[] = [];
+    for (const c of cols) {
+      const li = list.querySelector<HTMLElement>(`li[data-col="${c}"]`);
+      if (!li) continue;
+      const r = li.getBoundingClientRect();
+      const start = r.top - lRect.top + list.scrollTop;
+      listSpans.push({ start, end: start + r.height });
+    }
+    if (listSpans.length > 0) list.scrollTop = Math.max(0, windowStart(listSpans, list.clientHeight));
+  }
+}
+
 // ---- Header panel (column list) ----
 
 let headerPanelOpen = true;
@@ -848,7 +904,14 @@ document.addEventListener('DOMContentLoaded', () => {
   initColSearch();
   initHeaderPanel();
   onSelectionEscape(clearSelection);
-  initPresets({ post: m => vscode.postMessage(m), refresh: updateToolbar, afterSelectionApplied: maybeAutoShowGraph });
+  initPresets({
+    post: m => vscode.postMessage(m), refresh: updateToolbar,
+    afterSelectionApplied: () => {
+      maybeAutoShowGraph();
+      // After the layout settles: opening the graph shrinks the Header panel.
+      requestAnimationFrame(() => revealColumns(getSelected().filter(c => c !== getXAxisCol())));
+    },
+  });
   setScaleOffsetEditCallback(scheduleScaleOffsetSave);
 
   document.getElementById('table-container')!.addEventListener('scroll', syncViewport, { passive: true });

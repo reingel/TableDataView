@@ -1,6 +1,7 @@
 # Changelog
 
-## Unreleased
+## 3.4.0
+- Applying a saved selection scrolls the table and the Header panel to the selected columns (to where most of them are, when they don't all fit)
 - Graph toolbar: Legend position pull-down (top / right / bottom / left) next to Marker; Save uses it (its own legend option removed)
 - Table view tab right-click menu: Reveal in Explorer
 - "Name this format…" in the pull-down creates and saves a format for a file that has none yet
