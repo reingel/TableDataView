@@ -44,6 +44,21 @@
         "command": "tableDataView.revealInExplorer",
         "title": "Reveal in Explorer",
         "category": "TableDataView"
+      },
+      {
+        "command": "tableDataView.revealLeftInExplorer",
+        "title": "Reveal Left File in Explorer",
+        "category": "TableDataView"
+      },
+      {
+        "command": "tableDataView.revealRightInExplorer",
+        "title": "Reveal Right File in Explorer",
+        "category": "TableDataView"
+      },
+      {
+        "command": "tableDataView.revealBothInExplorer",
+        "title": "Reveal Both Files in Explorer",
+        "category": "TableDataView"
       }
     ],
     "menus": {
@@ -76,12 +91,39 @@
           "command": "tableDataView.revealInExplorer",
           "when": "activeWebviewPanelId == 'tableDataView'",
           "group": "navigation"
+        },
+        {
+          "command": "tableDataView.revealLeftInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'",
+          "group": "navigation@1"
+        },
+        {
+          "command": "tableDataView.revealRightInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'",
+          "group": "navigation@2"
+        },
+        {
+          "command": "tableDataView.revealBothInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'",
+          "group": "navigation@3"
         }
       ],
       "commandPalette": [
         {
           "command": "tableDataView.revealInExplorer",
           "when": "activeWebviewPanelId == 'tableDataView'"
+        },
+        {
+          "command": "tableDataView.revealLeftInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'"
+        },
+        {
+          "command": "tableDataView.revealRightInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'"
+        },
+        {
+          "command": "tableDataView.revealBothInExplorer",
+          "when": "activeWebviewPanelId == 'tableDataViewCompare'"
         },
         {
           "command": "tableDataView.openTableView",

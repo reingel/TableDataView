@@ -113,8 +113,8 @@ Select one or more columns, then click **Graph**. The first column click in a ne
 - Adjustable **Line width** (0.5 / 1.0 / 1.5 / 2.0 / 3.0)
 - **Marker** style (none / `.` / `o`) — defaults to `.`
 - **Hide Crosshair** — hides both crosshairs
-- **Legend** — legend position (top / right / bottom / left), next to *Marker*; also used by *Save*.
-- **Save** — saves the graph as a PNG. Options: size (current view, or 8 × 6 in at 150 dpi = 1200 × 900 px) and minimap (off by default); the legend is placed as set in the toolbar. The image keeps the visible x/y range and uses a white background; a file dialog asks for the file name.
+- **Legend** — legend position (top / right / bottom / left, default right), next to *Marker*; also used by *Save*.
+- **Save** — saves the graph as a PNG. Options: size (current view, 8 × 6 in at 150 dpi = 1200 × 900 px, or 10 × 5 in at 150 dpi = 1500 × 750 px — the default) and minimap (off by default); the legend is placed as set in the toolbar. The image keeps the visible x/y range and uses a white background; a file dialog asks for the file name.
 - **✕** — closes the graph panel (the toolbar **Graph** button toggles it too)
 
 ---
@@ -148,6 +148,14 @@ All transforms apply to both sides simultaneously:
 - Scroll position
 
 Scale / offset values are independent per file (the Scale/Offset toggle itself is shared).
+
+### File Formats, Selections and Navigation
+The table view's file-format features work here too:
+- Each file's format is recognised separately; its saved **Scale/Offset** is applied to that side when the files are opened, and Scale/Offset edits on a side are saved to that side's format (time offsets set by *Sync* are not saved).
+- The toolbar pull-down, saved **column selections** and graph **axis titles** use the **left** file's format. Applying a selection selects those columns on the left and their matched columns on the right, and scrolls the panes and the Header panel to them.
+- The **‹ › ⌃ ⌄** arrows lead to selected columns scrolled out of view (the right pane follows the left one).
+- **Swap** keeps formats, Reload and Reveal in step with the new left / right order.
+- Right-click the compare tab for **Reveal Left File / Right File / Both Files in Explorer**.
 
 ### Compare Right-Click Context Menu
 Includes the same items as the table view (except **Find prev./next change**), plus:

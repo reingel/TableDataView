@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Graph defaults: legend on the right; Save size 10 × 5 in
+- Graph Save: 10 × 5 in (150 dpi) size option
+- Compare view gets the file-format features: per-side Scale/Offset auto-apply / auto-save, the selection pull-down and axis titles (left file's format), scroll to a saved selection, and the ‹ › ⌃ ⌄ arrows
+- Compare tab right-click: Reveal Left File / Right File / Both Files in Explorer
+- Compare view: Reload after Swap keeps the swapped order
 - Arrow buttons (‹ › in the table, ⌃ ⌄ in the Header panel) jump to selected columns scrolled out of view; table and Header panel move together
 
 ## 3.4.0

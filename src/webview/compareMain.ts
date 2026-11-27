@@ -4,6 +4,8 @@ import { TableBuilder, TableFile } from './tableData';
 import { getColumnStore } from './columnCache';
 import { renderGraph, GraphSource, getVisibleXWindow, resetZoom, resetCrosshairs, hideCrosshairs, closeGraph, setLineWidth, setMarkerStyle, setLegendPosition, LegendPosition, setRowHighlightCallback, setExtraYValuesCallback, setCrosshairToRow, setHoveredColumns, updateViewport, setGraphDiffMode } from './graphRenderer';
 import { detectDefaultXAxis, SEQ_X, onSelectionEscape } from './columnSelector';
+import { initPresets, onFormatInfo, scheduleScaleOffsetSave, onSelectionChanged } from './presets';
+import { initSelectionNav, updateSelectionNav, revealTargets, NavTarget } from './selectionNav';
 import { visibleColumns, spacerCell } from './columnWindow';
 
 declare function acquireVsCodeApi(): { postMessage: (msg: object) => void };
@@ -328,6 +330,8 @@ function buildDiffStatsHtml(): string {
 }
 
 function updateToolbar(): void {
+  onSelectionChanged();
+  updateSelectionNav();
   const hasLeft = selectedCols.left.size > 0;
   const hasRight = selectedCols.right.size > 0;
   // Graph toggles the graph pane: always usable to close it, needs a selection to open it.
@@ -597,6 +601,50 @@ function finishColumnSelection(side: Side, colIdx: number): void {
   updateToolbar();
 }
 
+// A saved selection (left columns): those columns and their matches on the right.
+function applySavedSelection(cols: number[]): void {
+  selectedCols.left.clear();
+  selectedCols.right.clear();
+  for (const c of cols) {
+    selectedCols.left.add(c);
+    const m = getMappedCol('left', c);
+    if (m !== undefined) selectedCols.right.add(m);
+  }
+  if (xAxisCol.left >= 0) selectedCols.left.add(xAxisCol.left);
+  if (xAxisCol.right >= 0) selectedCols.right.add(xAxisCol.right);
+  applyHighlight('left');
+  applyHighlight('right');
+  updateToolbar();
+}
+
+// The selected columns for the selection arrows / reveal: the left ones in
+// the left pane, plus right ones with no left match in the right pane (the
+// panes scroll together).
+function navTargets(): NavTarget[] {
+  const out: NavTarget[] = [];
+  const leftPane = document.getElementById('left-pane')!;
+  const rightPane = document.getElementById('right-pane')!;
+  for (const c of selectedCols.left) {
+    if (c === xAxisCol.left) continue;
+    out.push({
+      th: document.querySelector<HTMLElement>(`#left-header-row th[data-col-index="${c}"]`),
+      pane: leftPane,
+      li: document.querySelector<HTMLElement>(`#header-panel-list li[data-side="left"][data-col="${c}"]`),
+      pinned: c === 0,
+    });
+  }
+  for (const c of selectedCols.right) {
+    if (c === xAxisCol.right || reverseMapping.has(c)) continue;
+    out.push({
+      th: document.querySelector<HTMLElement>(`#right-header-row th[data-col-index="${c}"]`),
+      pane: rightPane,
+      li: document.querySelector<HTMLElement>(`#header-panel-list li[data-side="right"][data-col="${c}"]`),
+      pinned: c === 0,
+    });
+  }
+  return out;
+}
+
 // Everything off on both sides except the x-axes (Esc).
 function clearSelection(): void {
   selectedCols.left.clear();
@@ -794,6 +842,7 @@ function commitSO(kind: SOKind, side: Side, col: number, input: HTMLInputElement
   setSOValue(kind, side, col, v);
   scheduleRender();
   updateToolbar();
+  scheduleScaleOffsetSave(side);
 }
 
 function buildSORow(kind: SOKind, side: Side, label: string, data: TableFile): void {
@@ -965,6 +1014,7 @@ function clearTransform(side: Side, colIdx: number): void {
     applyHexHeader(other, mi);
   }
   resetScaleOffset(side, colIdx);
+  scheduleScaleOffsetSave(side);
   scheduleRender();
   updateToolbar();
 }
@@ -1088,12 +1138,13 @@ function saveCompareReloadState(): void {
   };
 }
 
-function restoreCompareReloadState(): void {
+// Returns whether a reload's state was put back.
+function restoreCompareReloadState(): boolean {
   const s = pendingReload;
   pendingReload = null;
-  if (!s || !leftData || !rightData) return;
-  if (s.leftHeaders.join('\0') !== leftData.headers.join('\0')) return;
-  if (s.rightHeaders.join('\0') !== rightData.headers.join('\0')) return;
+  if (!s || !leftData || !rightData) return false;
+  if (s.leftHeaders.join('\0') !== leftData.headers.join('\0')) return false;
+  if (s.rightHeaders.join('\0') !== rightData.headers.join('\0')) return false;
 
   for (const c of s.diffL) { diffCols.left.add(c); applyDiffHeader('left', c); }
   for (const c of s.diffR) { diffCols.right.add(c); applyDiffHeader('right', c); }
@@ -1127,6 +1178,7 @@ function restoreCompareReloadState(): void {
     pane.scrollTop = s.scrollTop; pane.scrollLeft = s.scrollLeft;
     rPane.scrollTop = s.scrollTop; rPane.scrollLeft = s.scrollLeft;
   });
+  return true;
 }
 
 function resetAll(): void {
@@ -1786,6 +1838,12 @@ window.addEventListener('message', (event: MessageEvent) => {
         hideLoading();
       }
     }
+  } else if (msg.type === 'formatInfo') {
+    const side = msg.side === 'left' || msg.side === 'right' ? msg.side : null;
+    if (side) {
+      onFormatInfo(msg, formatScaleOffsetPending[side]);
+      formatScaleOffsetPending[side] = false;
+    }
   } else if (msg.type === 'error') {
     document.getElementById('compare-wrapper')!.innerHTML =
       `<div class="error-message">${escapeHtml(msg.message)}</div>`;
@@ -1846,7 +1904,10 @@ function swapSides(): void {
   renderHeaderPanel();
   scheduleRender();
   updateToolbar();
+  vscode.postMessage({ type: 'swapSides' });
 }
+
+const formatScaleOffsetPending: Record<Side, boolean> = { left: false, right: false };
 
 function commitCompareData(left: TableFile, right: TableFile): void {
   {
@@ -1874,7 +1935,10 @@ function commitCompareData(left: TableFile, right: TableFile): void {
     initPane('right', rightData);
     applyHighlight('left');
     applyHighlight('right');
-    restoreCompareReloadState();
+    // Each file format's saved Scale/Offset (arriving next as formatInfo)
+    // goes on a fresh load, not over the values a reload just put back.
+    const restored = restoreCompareReloadState();
+    formatScaleOffsetPending.left = formatScaleOffsetPending.right = !restored;
     renderHeaderPanel();
     updateToolbar();
   }
@@ -2311,6 +2375,39 @@ document.addEventListener('DOMContentLoaded', () => {
   initColSearch();
   initHeaderPanel();
   onSelectionEscape(clearSelection);
+  // File formats: Scale/Offset per side; the pull-down, saved selections and
+  // axis titles follow the left file's format.
+  initPresets({
+    post: m => vscode.postMessage(m),
+    menuSide: 'left',
+    headers: side => ((side === 'right' ? rightData : leftData)?.headers ?? []),
+    scaleOffset: side => {
+      const sd: Side = side === 'right' ? 'right' : 'left';
+      return { scales: scales[sd].slice(), offsets: offsets[sd].slice() };
+    },
+    setScaleOffset: (side, sc, off) => {
+      const sd: Side = side === 'right' ? 'right' : 'left';
+      // The values only take effect with their rows shown.
+      setSORowVisible('scale', true);
+      setSORowVisible('offset', true);
+      sc.forEach((v, c) => setSOValue('scale', sd, c, v));
+      off.forEach((v, c) => setSOValue('offset', sd, c, v));
+      scheduleRender();
+    },
+    selectedCols: () => Array.from(selectedCols.left).filter(c => c !== xAxisCol.left),
+    applySelection: applySavedSelection,
+    refresh: updateToolbar,
+    afterSelectionApplied: () => {
+      maybeAutoShowGraph();
+      // After the layout settles: opening the graph shrinks the Header panel.
+      requestAnimationFrame(() => revealTargets(navTargets()));
+    },
+  });
+  initSelectionNav({
+    targets: navTargets,
+    arrowPane: () => document.getElementById('left-pane')!,
+    list: () => document.getElementById('header-panel-list'),
+  }, [document.getElementById('left-pane')!, document.getElementById('right-pane')!]);
 
   // A user-initiated scroll (wheel or drag) re-enables left/right sync after a
   // column-search jump decoupled the panes.

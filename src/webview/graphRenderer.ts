@@ -11,7 +11,7 @@ let lineWidth: number = 1;
 let markerStyle: string = 'dot';
 export type LegendPosition = 'top' | 'right' | 'bottom' | 'left';
 // Graph toolbar's Legend select; PNG export uses it too.
-let legendPosition: LegendPosition = 'top';
+let legendPosition: LegendPosition = 'right';
 let crosshairDataX: number | null = null;
 let crosshairOrigRowIdx: number | null = null;
 let crosshair2DataX: number | null = null;

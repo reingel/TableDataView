@@ -1,11 +1,13 @@
 import { exportGraphPng, getGraphCanvasSize, GraphExportOptions } from './graphRenderer';
 
-// Output sizes offered besides the current view. 8 x 6 in follows MATLAB figure
-// conventions: laid out at 96 CSS px/in and rendered at 150 dpi (1200 x 900 px),
-// so fonts scale with the figure just like `print -r150`.
+// Output sizes offered besides the current view, following MATLAB figure
+// conventions: laid out at 96 CSS px/in and rendered at 150 dpi (8 x 6 in ->
+// 1200 x 900 px, 10 x 5 in -> 1500 x 750 px), so fonts scale with the figure
+// just like `print -r150`.
 const PRINT_RATIO = 150 / 96;
 const SIZE_PRESETS: Record<string, { width: number; height: number; pixelRatio: number }> = {
   'in8x6': { width: 8 * 96, height: 6 * 96, pixelRatio: PRINT_RATIO },
+  'in10x5': { width: 10 * 96, height: 5 * 96, pixelRatio: PRINT_RATIO },
 };
 
 // Wires the graph pane's Save button and its options popover. On confirm the

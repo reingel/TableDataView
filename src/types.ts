@@ -32,8 +32,9 @@ export type ExtensionToWebviewMessage =
   | { type: 'loadChunk'; channel: LoadChannel; seq: number; lines: string[]; values: Float64Array; stride: number; texts: TextCells }
   | { type: 'loadEnd'; channel: LoadChannel; seq: number }
   | { type: 'error'; message: string }
-  // focus: a selection to show as current in the pull-down (just saved / renamed / moved).
-  | ({ type: 'formatInfo'; focus?: string } & FormatInfo);
+  // side: whose file this format is for. focus: a selection to show as
+  // current in the pull-down (just saved / renamed / moved).
+  | ({ type: 'formatInfo'; side: LoadChannel; focus?: string } & FormatInfo);
 
 // ---- File formats (presets) ----
 // A format file holds, for one header signature, the Scale/Offset applied when
@@ -64,6 +65,13 @@ export type WebviewToExtensionMessage =
   | { type: 'showGraph'; columns: number[] }
   | { type: 'notify'; level: 'info' | 'warning'; message: string }
   | { type: 'saveGraphImage'; dataUrl: string }
+  | FormatMessage
+  // Compare view: the left and right files traded places.
+  | { type: 'swapSides' };
+
+// Format requests from a webview. side: whose file's format ('single' if
+// omitted; 'left' / 'right' in a compare view).
+export type FormatMessage = { side?: LoadChannel } & (
   | { type: 'formatInfoRequest' }
   // Scale/Offset of every column whose header is unique in the file.
   | { type: 'saveScaleOffset'; entries: ScaleOffsetEntry[] }
@@ -76,4 +84,5 @@ export type WebviewToExtensionMessage =
   | { type: 'renamePreset'; name: string }
   | { type: 'movePreset'; name: string; delta: -1 | 1 }
   | { type: 'renameFormat' }
-  | { type: 'openFormatFile' };
+  | { type: 'openFormatFile' }
+);

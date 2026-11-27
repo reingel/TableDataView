@@ -4,6 +4,11 @@ import * as path from 'path';
 import { WebviewToExtensionMessage } from './types';
 import { streamParseAndSend } from './webviewStream';
 import { saveGraphImage } from './saveImage';
+import { FormatController } from './formatController';
+
+// The files of one compare view, in their current left / right order (Swap
+// trades them).
+type CompareFiles = { left: vscode.Uri; right: vscode.Uri };
 
 const FILE_SIZE_WARN_BYTES = 5 * 1024 * 1024;
 
@@ -18,9 +23,21 @@ function getNonce(): string {
 
 export class CompareViewProvider {
   private readonly panels = new Map<string, vscode.WebviewPanel>();
+  private readonly panelFiles = new Map<vscode.WebviewPanel, CompareFiles>();
   private loadSeq = 0;
+  // Files of the compare view focused last (see activeFiles).
+  private lastActive: CompareFiles | undefined;
 
-  constructor(private readonly context: vscode.ExtensionContext) {}
+  constructor(private readonly context: vscode.ExtensionContext, private readonly formats: FormatController) {}
+
+  // Files of the active compare view, else of the one focused last. (A webview
+  // tab's context menu doesn't tell the command which tab it was.)
+  activeFiles(): CompareFiles | undefined {
+    for (const [panel, files] of this.panelFiles) {
+      if (panel.active) return files;
+    }
+    return this.lastActive;
+  }
 
   createOrShowPanel(uri1: vscode.Uri, uri2: vscode.Uri): void {
     const key = uri1.fsPath + '|' + uri2.fsPath;
@@ -42,7 +59,15 @@ export class CompareViewProvider {
     );
 
     this.panels.set(key, panel);
-    panel.onDidDispose(() => this.panels.delete(key));
+    const files: CompareFiles = { left: uri1, right: uri2 };
+    this.panelFiles.set(panel, files);
+    this.lastActive = files;
+    panel.onDidChangeViewState(e => { if (e.webviewPanel.active) this.lastActive = files; });
+    panel.onDidDispose(() => {
+      this.panels.delete(key);
+      this.panelFiles.delete(panel);
+      if (this.lastActive === files) this.lastActive = undefined;
+    });
 
     const scriptUri = panel.webview.asWebviewUri(
       vscode.Uri.joinPath(this.context.extensionUri, 'out', 'compareWebview.js')
@@ -51,11 +76,15 @@ export class CompareViewProvider {
     panel.webview.html = this.getWebviewContent(panel.webview, scriptUri);
 
     panel.webview.onDidReceiveMessage((msg: WebviewToExtensionMessage) => {
+      if (this.formats.handle(panel, msg)) return;
       if (msg.type === 'ready' || msg.type === 'reload') {
-        this.loadFiles(panel, uri1, uri2);
+        this.loadFiles(panel, files.left, files.right);
+      } else if (msg.type === 'swapSides') {
+        [files.left, files.right] = [files.right, files.left];
+        this.formats.swap(panel);
       } else if (msg.type === 'saveGraphImage') {
         const base = (u: vscode.Uri) => path.basename(u.fsPath, path.extname(u.fsPath));
-        saveGraphImage(msg.dataUrl, vscode.Uri.joinPath(uri1, '..', `${base(uri1)}_vs_${base(uri2)}.png`));
+        saveGraphImage(msg.dataUrl, vscode.Uri.joinPath(files.left, '..', `${base(files.left)}_vs_${base(files.right)}.png`));
       } else if (msg.type === 'notify') {
         if (msg.level === 'warning') vscode.window.showWarningMessage(`TableDataView: ${msg.message}`);
         else vscode.window.showInformationMessage(`TableDataView: ${msg.message}`);
@@ -80,11 +109,14 @@ export class CompareViewProvider {
       // chunks, so even two large files do not block the extension host or
       // produce a webview message larger than V8's max string length (~512 MiB).
       let leftContent: string | null = await fs.promises.readFile(uri1.fsPath, 'utf-8');
-      await streamParseAndSend(panel, leftContent, uri1.fsPath, 'left', seq);
+      const leftHeaders = await streamParseAndSend(panel, leftContent, uri1.fsPath, 'left', seq);
       leftContent = null; // release the first file before reading the second
 
       const rightContent = await fs.promises.readFile(uri2.fsPath, 'utf-8');
-      await streamParseAndSend(panel, rightContent, uri2.fsPath, 'right', seq);
+      const rightHeaders = await streamParseAndSend(panel, rightContent, uri2.fsPath, 'right', seq);
+      // After both files: the webview applies Scale/Offset once the data is in.
+      await this.formats.setFile(panel, 'left', uri1, leftHeaders);
+      await this.formats.setFile(panel, 'right', uri2, rightHeaders);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       panel.webview.postMessage({ type: 'error', message: `Failed to read files: ${message}` });
@@ -164,6 +196,44 @@ export class CompareViewProvider {
       border-color: var(--vscode-inputValidation-warningBorder, #b87000);
       background: var(--vscode-inputValidation-warningBackground, #6b3600);
       color: var(--vscode-inputValidation-warningForeground, #fff);
+    }
+    .selection-nav {
+      position: fixed;
+      z-index: 30;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 50%;
+      border: none;
+      background: var(--vscode-button-background, #0e639c);
+      color: var(--vscode-button-foreground, #fff);
+      font-size: 16px;
+      line-height: 1;
+      opacity: 0.7;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+    }
+    .selection-nav:hover { opacity: 1; background: var(--vscode-button-hoverBackground, #1177bb); }
+    /* The button rule's display would otherwise override [hidden]. */
+    .selection-nav[hidden] { display: none; }
+    .axis-title-input {
+      background: var(--vscode-input-background);
+      color: var(--vscode-input-foreground);
+      border: 1px solid var(--vscode-focusBorder, #007acc);
+      border-radius: 3px;
+      padding: 2px 6px;
+      font: inherit;
+      text-align: center;
+    }
+    #sel-preset {
+      background: var(--vscode-dropdown-background);
+      color: var(--vscode-dropdown-foreground);
+      border: 1px solid var(--vscode-focusBorder, #007acc);
+      border-radius: 6px;
+      padding: 2px 6px;
+      font-size: 0.9em;
+      max-width: 260px;
+      cursor: pointer;
     }
     #btn-reset-all:hover { background: var(--vscode-editorWarning-foreground, #b87000); }
     #compare-wrapper {
@@ -536,6 +606,7 @@ export class CompareViewProvider {
     <button id="btn-scale-offset" title="Show the per-column scale and offset rows">Scale/Offset</button>
     <button id="btn-show-graph" disabled>Graph</button>
     <button id="btn-reset-all" class="hidden">Reset All</button>
+    <select id="sel-preset"></select>
     <div class="toolbar-sep"></div>
     <span id="left-file-name" class="file-name"></span>
     <span class="compare-sep">↔</span>
@@ -657,8 +728,8 @@ export class CompareViewProvider {
       <label style="font-size:0.85em;display:flex;align-items:center;gap:4px;">
         Legend
         <select id="sel-legend" style="background:var(--vscode-dropdown-background);color:var(--vscode-dropdown-foreground);border:1px solid var(--vscode-dropdown-border);padding:1px 4px;font-size:1em;">
-          <option value="top" selected>Top</option>
-          <option value="right">Right</option>
+          <option value="top">Top</option>
+          <option value="right" selected>Right</option>
           <option value="bottom">Bottom</option>
           <option value="left">Left</option>
         </select>
@@ -668,8 +739,9 @@ export class CompareViewProvider {
       <div id="graph-save-popover" class="hidden">
         <label>Size
           <select id="sel-save-size">
-            <option value="current" selected>Current view</option>
+            <option value="current">Current view</option>
             <option value="in8x6">8 × 6 in (150 dpi)</option>
+            <option value="in10x5" selected>10 × 5 in (150 dpi)</option>
           </select>
         </label>
         <label class="chk"><input type="checkbox" id="chk-save-minimap"> Show minimap</label>

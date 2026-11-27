@@ -2,6 +2,7 @@ import * as path from 'path';
 import * as vscode from 'vscode';
 import { TableViewProvider } from './tableViewProvider';
 import { CompareViewProvider } from './compareViewProvider';
+import { FormatController } from './formatController';
 
 const DATA_EXTS = ['.csv', '.tsv', '.txt', '.dat'];
 
@@ -16,9 +17,30 @@ async function closeTextTabs(uris: vscode.Uri[]): Promise<void> {
   if (tabs.length > 0) await vscode.window.tabGroups.close(tabs);
 }
 
+// Selects the files in the Explorer (the last one keeps the focus).
+async function revealInExplorer(targets: vscode.Uri[]): Promise<void> {
+  // The Explorer only shows files inside the open workspace folders.
+  const outside = targets.filter(t => !vscode.workspace.getWorkspaceFolder(t));
+  if (outside.length > 0) {
+    const names = outside.map(t => path.basename(t.fsPath)).join(', ');
+    const pick = await vscode.window.showInformationMessage(
+      `TableDataView: ${names} ${outside.length > 1 ? 'are' : 'is'} outside the workspace, so the Explorer can't show ${outside.length > 1 ? 'them' : 'it'}.`,
+      'Reveal in OS');
+    if (pick) for (const t of outside) await vscode.commands.executeCommand('revealFileInOS', t);
+  }
+  const inside = targets.filter(t => vscode.workspace.getWorkspaceFolder(t));
+  if (inside.length === 0) return;
+  // Run after the tab's context menu has closed and handed focus back to
+  // the webview; revealing right away lost the focus to it again.
+  await new Promise(resolve => setTimeout(resolve, 100));
+  await vscode.commands.executeCommand('workbench.view.explorer');
+  for (const t of inside) await vscode.commands.executeCommand('revealInExplorer', t);
+}
+
 export function activate(context: vscode.ExtensionContext): void {
-  const provider = new TableViewProvider(context);
-  const compareProvider = new CompareViewProvider(context);
+  const formats = new FormatController(context);
+  const provider = new TableViewProvider(context, formats);
+  const compareProvider = new CompareViewProvider(context, formats);
 
   context.subscriptions.push(
     vscode.commands.registerCommand('tableDataView.openTableView', async (uri?: vscode.Uri) => {
@@ -44,20 +66,23 @@ export function activate(context: vscode.ExtensionContext): void {
         vscode.window.showInformationMessage('TableDataView: no table view to reveal.');
         return;
       }
-      // The Explorer only shows files inside the open workspace folders.
-      if (!vscode.workspace.getWorkspaceFolder(target)) {
-        const pick = await vscode.window.showInformationMessage(
-          `TableDataView: ${path.basename(target.fsPath)} is outside the workspace, so the Explorer can't show it.`,
-          'Reveal in OS');
-        if (pick) await vscode.commands.executeCommand('revealFileInOS', target);
-        return;
-      }
-      // Run after the tab's context menu has closed and handed focus back to
-      // the webview; revealing right away lost the focus to it again.
-      await new Promise(resolve => setTimeout(resolve, 100));
-      await vscode.commands.executeCommand('workbench.view.explorer');
-      await vscode.commands.executeCommand('revealInExplorer', target);
+      await revealInExplorer([target]);
     })
+  );
+
+  // Compare view tab: the left, right or both files.
+  const revealCompare = (pick: (f: { left: vscode.Uri; right: vscode.Uri }) => vscode.Uri[]) => async () => {
+    const files = compareProvider.activeFiles();
+    if (!files) {
+      vscode.window.showInformationMessage('TableDataView: no compare view to reveal.');
+      return;
+    }
+    await revealInExplorer(pick(files));
+  };
+  context.subscriptions.push(
+    vscode.commands.registerCommand('tableDataView.revealLeftInExplorer', revealCompare(f => [f.left])),
+    vscode.commands.registerCommand('tableDataView.revealRightInExplorer', revealCompare(f => [f.right])),
+    vscode.commands.registerCommand('tableDataView.revealBothInExplorer', revealCompare(f => [f.left, f.right])),
   );
 
   context.subscriptions.push(
