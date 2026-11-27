@@ -411,6 +411,25 @@ export class TableViewProvider {
       background: var(--vscode-inputValidation-warningBackground, #6b3600);
       color: var(--vscode-inputValidation-warningForeground, #fff);
     }
+    .selection-nav {
+      position: fixed;
+      z-index: 30;
+      width: 28px;
+      height: 28px;
+      padding: 0;
+      justify-content: center;
+      border-radius: 50%;
+      border: none;
+      background: var(--vscode-button-background, #0e639c);
+      color: var(--vscode-button-foreground, #fff);
+      font-size: 16px;
+      line-height: 1;
+      opacity: 0.7;
+      box-shadow: 0 1px 4px rgba(0,0,0,0.4);
+    }
+    .selection-nav:hover { opacity: 1; background: var(--vscode-button-hoverBackground, #1177bb); }
+    /* The button rule's display would otherwise override [hidden]. */
+    .selection-nav[hidden] { display: none; }
     .axis-title-input {
       background: var(--vscode-input-background);
       color: var(--vscode-input-foreground);

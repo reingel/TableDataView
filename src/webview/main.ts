@@ -3,6 +3,7 @@ import { ExtensionToWebviewMessage } from '../types';
 import { TableBuilder, TableFile } from './tableData';
 import { render as renderTable, setCrosshairRow, getCrosshairRow, scrollToRow, getData, getRowHeight, isDiff, hasDiff, setDiff, clearDiff, clearAllDiff, hasMovAvg, setMovAvg, clearMovAvg, clearAllMovAvg, getMovAvgWindowSize, getDiffValue, getMovAvgValue, getDiffColsSnapshot, getMovAvgColsSnapshot, setRowClickCallback, isHex, hasHex, setHex, clearHex, clearAllHex, getHexColsSnapshot, isScaled, applyScaleOffset, getScale, getOffset, toggleScaleOffsetRows, isScaleRowVisible, isOffsetRowVisible, resetScaleOffset, clearAllScaleOffset, hasScaleOffset, getScaleOffsetSnapshot, restoreScaleOffset, ScaleOffsetState, setScaleOffsetEditCallback } from './tableRenderer';
 import { initPresets, onFormatInfo, scheduleScaleOffsetSave, onSelectionChanged } from './presets';
+import { initSelectionNav, updateSelectionNav } from './selectionNav';
 import { getSelected, getXAxisCol, getDefaultXAxisCol, getLastClickedCol, setXAxisCol, resetXAxis, restoreSelection, handleColumnClick, clearSelection, onSelectionEscape } from './columnSelector';
 import { init as initContextMenu, show as showContextMenu } from './contextMenu';
 import { getColumnStore } from './columnCache';
@@ -57,6 +58,7 @@ function restoreReloadState(headers: string[]): boolean {
 function updateToolbar(): void {
   const selected = getSelected();
   onSelectionChanged();
+  updateSelectionNav();
   // Graph toggles the graph pane: always usable to close it, needs a selection to open it.
   const graphOpen = isGraphOpen();
   const graphBtn = document.getElementById('btn-show-graph') as HTMLButtonElement;
@@ -904,6 +906,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initColSearch();
   initHeaderPanel();
   onSelectionEscape(clearSelection);
+  initSelectionNav(() => getSelected().filter(c => c !== getXAxisCol()));
   initPresets({
     post: m => vscode.postMessage(m), refresh: updateToolbar,
     afterSelectionApplied: () => {

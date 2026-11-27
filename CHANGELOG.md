@@ -1,5 +1,8 @@
 # Changelog
 
+## Unreleased
+- Arrow buttons (‹ › in the table, ⌃ ⌄ in the Header panel) jump to selected columns scrolled out of view; table and Header panel move together
+
 ## 3.4.0
 - Applying a saved selection scrolls the table and the Header panel to the selected columns (to where most of them are, when they don't all fit)
 - Graph toolbar: Legend position pull-down (top / right / bottom / left) next to Marker; Save uses it (its own legend option removed)

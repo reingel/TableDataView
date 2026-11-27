@@ -19,6 +19,7 @@ A Visual Studio Code extension that displays CSV, TSV, and other tabular text fi
   - **Esc** clears the selection
   - The X-axis column always stays selected
 - **Mouse drag** to scroll the table in any direction
+- When selected columns are scrolled out of view, translucent arrow buttons appear: **‹ / ›** at the middle of the table's left / right edge, **⌃ / ⌄** at the middle of the Header panel's top / bottom edge. Clicking one moves to the nearest hidden selected column in that direction, centred in both the table and the Header panel
 - The first column click (in the table or the Header panel) opens the graph for that column automatically
 - Right-click the table view's tab and choose **Reveal in Explorer** to select the source file in the Explorer
 - **Header** panel — a column list on the right, shown by default; toggle it with the **☰ Header** toolbar button. Click (Shift / Ctrl/Cmd) to select columns; right-click for the column menu
