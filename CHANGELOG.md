@@ -1,6 +1,11 @@
 # Changelog
 
 ## Unreleased
+- Compare view: the pinned first column stays opaque on cells marked as different; crosshair value table headers show only the coloured dot
+- Graph Save: placed crosshairs and their value table are included in the PNG
+- Graph: the yellow (second) crosshair also scrolls the table when placed or dragged
+- Graph: crosshair values are shown as a table over the plot's bottom-right corner (with two crosshairs: both values and the deltas)
+- Graph: drag a crosshair line left / right (↔ cursor near it), also in the FFT pane
 - Graph defaults: legend on the right; Save size 10 × 5 in
 - Graph Save: 10 × 5 in (150 dpi) size option
 - Compare view gets the file-format features: per-side Scale/Offset auto-apply / auto-save, the selection pull-down and axis titles (left file's format), scroll to a saved selection, and the ‹ › ⌃ ⌄ arrows

@@ -548,6 +548,12 @@ export class CompareViewProvider {
     td.col-has-diff { background: rgba(210, 60, 60, 0.35) !important; }
     th.col-has-diff { box-shadow: inset 0 0 0 9999px rgba(210, 60, 60, 0.35); }
     td.value-diff { background: rgba(210, 60, 60, 0.35) !important; }
+    /* The sticky first column lies over the scrolled columns: keep it opaque
+       and tint it with a shadow instead of a translucent background. */
+    td.col-first.value-diff {
+      background: var(--vscode-editor-background, #1e1e1e) !important;
+      box-shadow: inset 0 0 0 9999px rgba(210, 60, 60, 0.35);
+    }
     td.missing-row { padding: 0; border: none; background: repeating-linear-gradient(45deg, transparent 0 6px, rgba(128, 128, 128, 0.08) 6px 12px); }
     #graph-container {
       flex-shrink: 0;

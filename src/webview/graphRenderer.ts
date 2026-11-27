@@ -776,6 +776,78 @@ function getRightDataCols(): number[] {
   return rd.selectedCols.filter(c => c !== rd.xAxisCol);
 }
 
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ---- Crosshair value table ----
+// The values at the crosshair(s) — and, with both placed, the deltas — would
+// make the readout bar too long to read, so they are shown as a small table
+// over the plot's bottom-right corner (ignoring the mouse, so the plot stays
+// usable).
+
+let crosshairTable: HTMLDivElement | null = null;
+
+const CROSSHAIR_DOT = ['rgba(255,255,255,0.9)', 'rgba(255,200,50,0.9)'];
+
+// The table's content as plain text, kept so a saved PNG can draw it too.
+// head: the value columns — crosshair 1 / 2 (shown as a dot in its line
+// colour) or a title; rows: [label, ...values].
+type CrosshairTableSpec = { head: Array<1 | 2 | string>; rows: string[][] };
+let lastCrosshairTable: CrosshairTableSpec | null = null;
+
+function crosshairTitleHtml(t: 1 | 2 | string): string {
+  if (typeof t === 'string') return escapeHtml(t);
+  return `<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${CROSSHAIR_DOT[t - 1]}"></span>`;
+}
+
+// null hides the table.
+function renderCrosshairTable(table: CrosshairTableSpec | null): void {
+  lastCrosshairTable = table;
+  if (!table) {
+    if (crosshairTable) crosshairTable.hidden = true;
+    return;
+  }
+  const { head: titles, rows } = table;
+  const canvas = document.getElementById('chart-canvas') as HTMLCanvasElement | null;
+  const parent = canvas?.parentElement;
+  if (!canvas || !parent) return;
+  if (!crosshairTable || crosshairTable.parentElement !== parent) {
+    crosshairTable?.remove();
+    crosshairTable = document.createElement('div');
+    crosshairTable.className = 'crosshair-table';
+    crosshairTable.style.cssText = [
+      'position:absolute', 'z-index:15', 'pointer-events:none',
+      'background:var(--vscode-editorWidget-background, rgba(30,30,30,0.9))', 'opacity:0.92',
+      'border:1px solid var(--vscode-panel-border, #555)', 'border-radius:4px',
+      'padding:3px 6px', 'font-size:0.8em', 'max-width:70%', 'overflow:hidden',
+    ].join(';');
+    if (!parent.style.position) parent.style.position = 'relative';
+    parent.appendChild(crosshairTable);
+  }
+  const head = `<tr><th></th>${titles.map(t => `<th style="padding:1px 6px">${crosshairTitleHtml(t)}</th>`).join('')}</tr>`;
+  const cell = 'style="padding:1px 6px;text-align:right;white-space:nowrap"';
+  const body = rows.map(r => `<tr><th style="padding:1px 6px;text-align:left;white-space:nowrap;font-weight:bold">${escapeHtml(r[0])}</th>`
+    + r.slice(1).map(v => `<td ${cell}>${escapeHtml(v)}</td>`).join('') + '</tr>').join('');
+  crosshairTable.innerHTML = `<table style="border-collapse:collapse">${head}${body}</table>`;
+  crosshairTable.hidden = false;
+  positionCrosshairTable();
+}
+
+// Keeps the table in the plot area's bottom-right corner (the area moves with
+// the legend, axis widths and pane size).
+function positionCrosshairTable(): void {
+  if (!crosshairTable || crosshairTable.hidden || !chartInstance) return;
+  const canvas = document.getElementById('chart-canvas') as HTMLCanvasElement | null;
+  const parent = crosshairTable.parentElement;
+  if (!canvas || !parent) return;
+  const a = chartInstance.chartArea;
+  const sx = chartInstance.width ? canvas.clientWidth / chartInstance.width : 1;
+  const sy = chartInstance.height ? canvas.clientHeight / chartInstance.height : 1;
+  crosshairTable.style.right = `${Math.max(0, parent.clientWidth - (canvas.offsetLeft + a.right * sx) + 6)}px`;
+  crosshairTable.style.bottom = `${Math.max(0, parent.clientHeight - (canvas.offsetTop + a.bottom * sy) + 6)}px`;
+}
+
 function updateYValues(): void {
   const overlay = document.getElementById('graph-yvalues')!;
   const SEP = '&nbsp;&nbsp;&nbsp;&#124;&#124;&nbsp;&nbsp;&nbsp;';
@@ -783,6 +855,7 @@ function updateYValues(): void {
   overlay.classList.remove('hidden');
   if (crosshairOrigRowIdx === null && crosshair2OrigRowIdx === null) {
     overlay.innerHTML = extra;
+    renderCrosshairTable(null);
     updateHideCrosshairButton();
     return;
   }
@@ -799,50 +872,55 @@ function updateYValues(): void {
     diffMode === 'R-L' ? rf - lf : diffMode === '|L-R|' ? Math.abs(lf - rf) : lf - rf;
   const diffPrefix = diffMode === '|L-R|' ? '|Δ|' : 'Δ';
 
-  const rowSection = (row: number): string => {
-    const xLabel = useColAsX
-      ? `${lastHeaders[lastXAxisCol]}=${L.cell(row, lastXAxisCol)}`
-      : `Row ${row + 1}`;
-    const parts = dataCols.map((c, i) => {
-      if (diffMode !== 'original' && hasR(row)) {
-        const diff = diffOf(numL(row, c), numR(row, rightCols[i]));
-        return `<b>${diffPrefix}${lastHeaders[c]}</b>:&nbsp;${isFinite(diff) ? formatNum(diff) : '–'}`;
-      }
-      const lv = L.cell(row, c);
-      if (!hasR(row)) return `<b>${lastHeaders[c]}</b>:&nbsp;${lv}`;
-      const rc = rightCols[i];
-      const rv = rc !== undefined ? rd!.src.cell(row, rc) : '–';
-      return `<b>${lastHeaders[c]}</b>:&nbsp;${lv}&nbsp;↔&nbsp;${rv}`;
-    });
-    return `<span>${xLabel}</span>&nbsp;&nbsp;${parts.join('&nbsp;&nbsp;|&nbsp;&nbsp;')}`;
-  };
-
-  if (crosshairOrigRowIdx !== null) sections.push(rowSection(crosshairOrigRowIdx));
-  if (crosshair2OrigRowIdx !== null) sections.push(rowSection(crosshair2OrigRowIdx));
-
-  if (crosshairOrigRowIdx !== null && crosshair2OrigRowIdx !== null) {
-    const r1 = crosshairOrigRowIdx, r2 = crosshair2OrigRowIdx;
+  const r1 = crosshairOrigRowIdx, r2 = crosshair2OrigRowIdx;
+  if (r1 !== null && r2 !== null) {
+    // Both crosshairs: their values and the deltas go into the table over the
+    // plot; the bar keeps only what else it shows.
     const bothR = hasR(r1) && hasR(r2);
-    let dxLabel: string;
+    const fmt = (v: number) => (isFinite(v) ? formatNum(v) : '–');
+    const pair = (l: string, r: string) => `${l} ↔ ${r}`;
+    const rows: string[][] = [];
     if (useColAsX) {
-      const dx = numL(r2, lastXAxisCol) - numL(r1, lastXAxisCol);
-      dxLabel = `Δ${lastHeaders[lastXAxisCol]}=${formatNum(dx)}`;
+      rows.push([lastHeaders[lastXAxisCol], L.cell(r1, lastXAxisCol), L.cell(r2, lastXAxisCol),
+        fmt(numL(r2, lastXAxisCol) - numL(r1, lastXAxisCol))]);
     } else {
-      dxLabel = `ΔRow=${r2 - r1}`;
+      rows.push(['Row', String(r1 + 1), String(r2 + 1), String(r2 - r1)]);
     }
-    const dParts = dataCols.map((c, i) => {
-      const diffL = numL(r2, c) - numL(r1, c);
+    dataCols.forEach((c, i) => {
+      const name = lastHeaders[c];
       const rc = rightCols[i];
       if (diffMode !== 'original' && bothR) {
         const d1 = diffOf(numL(r1, c), numR(r1, rc));
         const d2 = diffOf(numL(r2, c), numR(r2, rc));
-        return `<b>ΔΔ${diffPrefix}${lastHeaders[c]}</b>:&nbsp;${isFinite(d2 - d1) ? formatNum(d2 - d1) : '–'}`;
+        rows.push([`${diffPrefix}${name}`, fmt(d1), fmt(d2), fmt(d2 - d1)]);
+      } else if (bothR) {
+        const v = (r: number) => pair(L.cell(r, c), rc !== undefined ? rd!.src.cell(r, rc) : '–');
+        rows.push([name, v(r1), v(r2), pair(fmt(numL(r2, c) - numL(r1, c)), fmt(numR(r2, rc) - numR(r1, rc)))]);
+      } else {
+        rows.push([name, L.cell(r1, c), L.cell(r2, c), fmt(numL(r2, c) - numL(r1, c))]);
       }
-      if (!bothR) return `<b>Δ${lastHeaders[c]}</b>:&nbsp;${formatNum(diffL)}`;
-      const diffR = numR(r2, rc) - numR(r1, rc);
-      return `<b>Δ${lastHeaders[c]}</b>:&nbsp;${formatNum(diffL)}&nbsp;↔&nbsp;${formatNum(diffR)}`;
     });
-    sections.push(`<span>${dxLabel}</span>&nbsp;&nbsp;${dParts.join('&nbsp;&nbsp;|&nbsp;&nbsp;')}`);
+    renderCrosshairTable({ head: [1, 2, 'Δ'], rows });
+  } else {
+    // One crosshair: its values.
+    const which = r1 !== null ? 1 : 2;
+    const row = (r1 ?? r2)!;
+    const fmt = (v: number) => (isFinite(v) ? formatNum(v) : '–');
+    const rows: string[][] = [useColAsX
+      ? [lastHeaders[lastXAxisCol], L.cell(row, lastXAxisCol)]
+      : ['Row', String(row + 1)]];
+    dataCols.forEach((c, i) => {
+      const name = lastHeaders[c];
+      const rc = rightCols[i];
+      if (diffMode !== 'original' && hasR(row)) {
+        rows.push([`${diffPrefix}${name}`, fmt(diffOf(numL(row, c), numR(row, rc)))]);
+      } else if (hasR(row)) {
+        rows.push([name, `${L.cell(row, c)} ↔ ${rc !== undefined ? rd!.src.cell(row, rc) : '–'}`]);
+      } else {
+        rows.push([name, L.cell(row, c)]);
+      }
+    });
+    renderCrosshairTable({ head: [which], rows });
   }
 
   if (extra) sections.push(extra);
@@ -888,8 +966,70 @@ function panToMinimapX(px: number): void {
   redraw();
 }
 
+// ---- Dragging a crosshair ----
+// Near a crosshair line the cursor turns into ↔ and a left-button drag moves
+// that crosshair (snapping to the nearest row) instead of starting a zoom.
+
+const CROSSHAIR_GRAB_PX = 5;
+let crosshairDrag: 1 | 2 | null = null;
+let crosshairDragPx: number | null = null;
+let crosshairDragPending = false;
+
+// The crosshair (1: white, 2: yellow) whose line is within grabbing distance.
+// Moving either one scrolls the table to its row.
+function crosshairAt(px: number, py: number): 1 | 2 | null {
+  if (!chartInstance) return null;
+  const a = chartInstance.chartArea;
+  if (py < a.top || py > a.bottom || px < a.left - CROSSHAIR_GRAB_PX || px > a.right + CROSSHAIR_GRAB_PX) return null;
+  const xs = chartInstance.scales.x;
+  const near = (x: number | null) => x !== null && Math.abs(xs.getPixelForValue(x) - px) <= CROSSHAIR_GRAB_PX;
+  if (near(crosshairDataX)) return 1;
+  if (near(crosshair2DataX)) return 2;
+  return null;
+}
+
+// One move per frame: the nearest-row search scans whole columns.
+function dragCrosshairTo(px: number): void {
+  crosshairDragPx = px;
+  if (crosshairDragPending) return;
+  crosshairDragPending = true;
+  requestAnimationFrame(() => {
+    crosshairDragPending = false;
+    if (crosshairDrag === null || crosshairDragPx === null || !chartInstance) return;
+    const a = chartInstance.chartArea;
+    const pt = nearestPointAtPixel(Math.max(a.left, Math.min(a.right, crosshairDragPx)));
+    if (!pt) return;
+    if (crosshairDrag === 1) {
+      if (crosshairOrigRowIdx === pt.rowIdx) return;
+      crosshairDataX = pt.x;
+      crosshairOrigRowIdx = pt.rowIdx;
+      if (rowHighlightCallback) rowHighlightCallback(pt.rowIdx);
+    } else {
+      if (crosshair2OrigRowIdx === pt.rowIdx) return;
+      crosshair2DataX = pt.x;
+      crosshair2OrigRowIdx = pt.rowIdx;
+      if (rowHighlightCallback) rowHighlightCallback(pt.rowIdx);
+    }
+    chartInstance.update('none');
+    updateYValues();
+  });
+}
+
+function endCrosshairDrag(): void {
+  crosshairDrag = null;
+  crosshairDragPx = null;
+}
+
 function handleMouseDown(e: MouseEvent): void {
   const isCtrlCmd = e.ctrlKey || e.metaKey;
+  if (e.button === 0 && !isCtrlCmd) {
+    const grabbed = crosshairAt(getCanvasPixelX(e), getCanvasPixelY(e));
+    if (grabbed !== null) {
+      crosshairDrag = grabbed;
+      e.preventDefault();
+      return;
+    }
+  }
   if (e.button === 0 && !isCtrlCmd && isOverMinimap(getCanvasPixelX(e), getCanvasPixelY(e))) {
     isMinimapDrag = true;
     panToMinimapX(getCanvasPixelX(e));
@@ -914,13 +1054,21 @@ function handleMouseDown(e: MouseEvent): void {
 }
 
 function handleMouseMove(e: MouseEvent): void {
+  if (crosshairDrag !== null) {
+    // The button was released outside the canvas.
+    if ((e.buttons & 1) === 0) endCrosshairDrag();
+    else dragCrosshairTo(getCanvasPixelX(e));
+    return;
+  }
   if (isMinimapDrag) {
     panToMinimapX(getCanvasPixelX(e));
     return;
   }
   if (!isMouseDown && !isPanDown) {
     const canvas = document.getElementById('chart-canvas') as HTMLCanvasElement;
-    canvas.style.cursor = isOverMinimap(getCanvasPixelX(e), getCanvasPixelY(e)) ? 'pointer' : '';
+    const px = getCanvasPixelX(e), py = getCanvasPixelY(e);
+    canvas.style.cursor = isOverMinimap(px, py) ? 'pointer'
+      : crosshairAt(px, py) !== null ? 'ew-resize' : '';
   }
   if (isPanDown && chartInstance) {
     const currentPixel = getCanvasPixelX(e);
@@ -952,6 +1100,10 @@ function handleMouseMove(e: MouseEvent): void {
 }
 
 function handleMouseUp(e: MouseEvent): void {
+  if (crosshairDrag !== null && e.button === 0) {
+    endCrosshairDrag();
+    return;
+  }
   if (isMinimapDrag) {
     isMinimapDrag = false;
     return;
@@ -1022,6 +1174,12 @@ function findNearestPoint(e: MouseEvent): DataPoint | null {
   const area = chartInstance.chartArea;
   // Ignore clicks on the legend / axis margins, as Chart.js hit-testing did.
   if (px < area.left || px > area.right || py < area.top || py > area.bottom) return null;
+  return nearestPointAtPixel(px);
+}
+
+// Nearest plotted row to the x of canvas pixel column px.
+function nearestPointAtPixel(px: number): DataPoint | null {
+  if (!chartInstance) return null;
   const dataX = chartInstance.scales.x.getValueForPixel(px);
   if (dataX === undefined || !isFinite(dataX)) return null;
   let best: DataPoint | null = null;
@@ -1055,6 +1213,7 @@ function handleCrosshair2Click(e: MouseEvent): void {
   crosshair2OrigRowIdx = pt.rowIdx;
   chartInstance.update('none');
   updateYValues();
+  if (rowHighlightCallback) rowHighlightCallback(pt.rowIdx);
 }
 
 function initCanvasListener(): void {
@@ -1154,7 +1313,41 @@ function panFftToMinimapX(px: number): void {
   redrawFFT();
 }
 
+// ---- Dragging the FFT crosshair ----
+// As in the time graph: near the crosshair line the cursor turns into ↔ and a
+// left-button drag moves it, snapping to the nearest frequency point.
+let fftCrosshairDrag = false;
+
+function fftCrosshairAt(px: number, py: number): boolean {
+  if (!fftChartInstance || fftCrosshairDataX === null) return false;
+  const a = fftChartInstance.chartArea;
+  if (py < a.top || py > a.bottom) return false;
+  return Math.abs(fftChartInstance.scales.x.getPixelForValue(fftCrosshairDataX) - px) <= CROSSHAIR_GRAB_PX;
+}
+
+function dragFftCrosshairTo(px: number): void {
+  if (!fftChartInstance) return;
+  const a = fftChartInstance.chartArea;
+  const x = fftChartInstance.scales.x.getValueForPixel(Math.max(a.left, Math.min(a.right, px)));
+  if (x === undefined || !isFinite(x)) return;
+  let best: number | null = null;
+  for (const ds of fftChartInstance.data.datasets) {
+    for (const pt of ds.data as { x: number }[]) {
+      if (best === null || Math.abs(pt.x - x) < Math.abs(best - x)) best = pt.x;
+    }
+  }
+  if (best === null || best === fftCrosshairDataX) return;
+  fftCrosshairDataX = best;
+  fftChartInstance.update('none');
+  updateFftYValues();
+}
+
 function handleFftMouseDown(e: MouseEvent): void {
+  if (e.button === 0 && fftCrosshairAt(getFftCanvasPixelX(e), getFftCanvasPixelY(e))) {
+    fftCrosshairDrag = true;
+    e.preventDefault();
+    return;
+  }
   if (e.button === 0 && isOverFftMinimap(getFftCanvasPixelX(e), getFftCanvasPixelY(e))) {
     isFftMinimapDrag = true;
     panFftToMinimapX(getFftCanvasPixelX(e));
@@ -1176,13 +1369,20 @@ function handleFftMouseDown(e: MouseEvent): void {
 }
 
 function handleFftMouseMove(e: MouseEvent): void {
+  if (fftCrosshairDrag) {
+    // The button was released outside the canvas.
+    if ((e.buttons & 1) === 0) fftCrosshairDrag = false;
+    else dragFftCrosshairTo(getFftCanvasPixelX(e));
+    return;
+  }
   if (isFftMinimapDrag) {
     panFftToMinimapX(getFftCanvasPixelX(e));
     return;
   }
   if (!fftIsMouseDown && !fftIsPanDown) {
     const canvas = document.getElementById('fft-canvas') as HTMLCanvasElement;
-    if (canvas) canvas.style.cursor = isOverFftMinimap(getFftCanvasPixelX(e), getFftCanvasPixelY(e)) ? 'pointer' : '';
+    const px = getFftCanvasPixelX(e), py = getFftCanvasPixelY(e);
+    if (canvas) canvas.style.cursor = isOverFftMinimap(px, py) ? 'pointer' : fftCrosshairAt(px, py) ? 'ew-resize' : '';
   }
   if (fftIsPanDown && fftChartInstance) {
     const currentPixel = getFftCanvasPixelX(e);
@@ -1209,6 +1409,7 @@ function handleFftMouseMove(e: MouseEvent): void {
 }
 
 function handleFftMouseUp(e: MouseEvent): void {
+  if (fftCrosshairDrag && e.button === 0) { fftCrosshairDrag = false; return; }
   if (isFftMinimapDrag) { isFftMinimapDrag = false; return; }
   if (e.button === 2) { fftIsPanDown = false; return; }
   if (!fftIsMouseDown || e.button !== 0) return;
@@ -1318,7 +1519,89 @@ export function getGraphCanvasSize(): { width: number; height: number } | null {
 
 // Renders the current graph (same series and visible x/y range) onto an
 // offscreen canvas in a light, print-friendly style and returns a PNG data URL.
-// Interactive overlays (crosshair, table viewport box, drag selection) are left out.
+// The crosshairs and their value table are drawn too; the other interactive
+// overlays (table viewport box, drag selection, hover highlight) are left out.
+// Crosshair lines and their value table, as on screen, in colours for the
+// export's white background.
+const EXPORT_CROSSHAIR = ['rgba(0,0,0,0.75)', 'rgba(205,140,0,0.95)'];
+
+function drawExportCrosshairTable(chart: any, table: CrosshairTableSpec): void {
+  const ctx = chart.ctx;
+  const a = chart.chartArea;
+  const font = '11px sans-serif';
+  const bold = 'bold 11px sans-serif';
+  const padX = 6, rowH = 16, dot = 8;
+  const cols = 1 + table.head.length;
+  const widths = new Array<number>(cols).fill(0);
+  const measure = (text: string, f: string) => { ctx.font = f; return ctx.measureText(text).width; };
+  table.head.forEach((t, j) => {
+    widths[j + 1] = Math.max(widths[j + 1], typeof t === 'string' ? measure(t, bold) : dot);
+  });
+  for (const r of table.rows) {
+    r.forEach((v, j) => { widths[j] = Math.max(widths[j], measure(v, j === 0 ? bold : font)); });
+  }
+  const w = widths.reduce((sum, x) => sum + x + 2 * padX, 0);
+  const h = rowH * (table.rows.length + 1) + 4;
+  const x0 = a.right - 6 - w, y0 = a.bottom - 6 - h;
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+  ctx.lineWidth = 1;
+  ctx.fillRect(x0, y0, w, h);
+  ctx.strokeRect(x0, y0, w, h);
+  ctx.fillStyle = '#222';
+  ctx.textBaseline = 'middle';
+  const colX = (j: number) => x0 + widths.slice(0, j).reduce((sum, x) => sum + x + 2 * padX, 0);
+  const yOf = (i: number) => y0 + 2 + rowH * i + rowH / 2;
+  // Header: a dot in the crosshair's line colour, or the title.
+  table.head.forEach((t, j) => {
+    const right = colX(j + 2) - padX;
+    ctx.font = bold;
+    ctx.textAlign = 'right';
+    if (typeof t === 'string') {
+      ctx.fillText(t, right, yOf(0));
+    } else {
+      ctx.beginPath();
+      ctx.fillStyle = EXPORT_CROSSHAIR[t - 1];
+      ctx.arc(right - dot / 2, yOf(0), dot / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#222';
+    }
+  });
+  table.rows.forEach((r, i) => {
+    r.forEach((v, j) => {
+      ctx.font = j === 0 ? bold : font;
+      ctx.textAlign = j === 0 ? 'left' : 'right';
+      ctx.fillText(v, j === 0 ? colX(0) + padX : colX(j + 1) - padX, yOf(i + 1));
+    });
+  });
+  ctx.restore();
+}
+
+const exportCrosshairPlugin = {
+  id: 'exportCrosshairs',
+  afterDraw(chart: any) {
+    const { ctx, chartArea: a, scales } = chart;
+    if (!scales.x) return;
+    [crosshairDataX, crosshair2DataX].forEach((x, i) => {
+      if (x === null) return;
+      const px = scales.x.getPixelForValue(x);
+      if (px < a.left || px > a.right) return;
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(px, a.top);
+      ctx.lineTo(px, a.bottom);
+      ctx.strokeStyle = EXPORT_CROSSHAIR[i];
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    });
+    if (lastCrosshairTable && (crosshairOrigRowIdx !== null || crosshair2OrigRowIdx !== null)) {
+      drawExportCrosshairTable(chart, lastCrosshairTable);
+    }
+  },
+};
+
 export function exportGraphPng(opts: GraphExportOptions): string | null {
   if (!chartInstance) return null;
   const xs = chartInstance.scales.x, ys = chartInstance.scales.y;
@@ -1384,7 +1667,7 @@ export function exportGraphPng(opts: GraphExportOptions): string | null {
           },
         },
       },
-      plugins: [whiteBackgroundPlugin, zeroLinePlugin, ...(opts.minimap ? [exportMinimapPlugin] : [])],
+      plugins: [whiteBackgroundPlugin, zeroLinePlugin, exportCrosshairPlugin, ...(opts.minimap ? [exportMinimapPlugin] : [])],
     });
     return canvas.toDataURL('image/png');
   } finally {
@@ -1624,7 +1907,7 @@ function redraw(): void {
         animation: false,
         // Chart.js re-lays out on its own when the panel is resized; the overlay
         // canvas has to be resized and redrawn with it.
-        onResize: () => scheduleHoverDraw(),
+        onResize: () => { scheduleHoverDraw(); requestAnimationFrame(positionCrosshairTable); },
         plugins: {
           legend: {
             display: legendDisplay,

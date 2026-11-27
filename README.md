@@ -98,7 +98,8 @@ Select one or more columns, then click **Graph**. The first column click in a ne
 | Action | Result |
 |---|---|
 | Left-click | Places a crosshair and scrolls the table to that row |
-| Right-click | Places a second crosshair; displays delta values between the two crosshairs |
+| Right-click | Places a second (yellow) crosshair and scrolls the table to that row. The values at the crosshair(s) are listed in a small table over the plot's bottom-right corner — with both crosshairs placed, each column's value at crosshair 1 and 2 and their delta |
+| Drag a crosshair line | Near a crosshair the cursor becomes ↔; drag it left / right to move it (snaps to rows; the table follows either crosshair). The FFT pane's crosshair drags the same way, snapping to frequency points |
 | Left-drag | Zooms into the selected X range; Y range auto-fits the visible data |
 | Double-click | Resets zoom to show all data |
 | Mouse wheel | Zooms in/out around the cursor position |
@@ -114,7 +115,7 @@ Select one or more columns, then click **Graph**. The first column click in a ne
 - **Marker** style (none / `.` / `o`) — defaults to `.`
 - **Hide Crosshair** — hides both crosshairs
 - **Legend** — legend position (top / right / bottom / left, default right), next to *Marker*; also used by *Save*.
-- **Save** — saves the graph as a PNG. Options: size (current view, 8 × 6 in at 150 dpi = 1200 × 900 px, or 10 × 5 in at 150 dpi = 1500 × 750 px — the default) and minimap (off by default); the legend is placed as set in the toolbar. The image keeps the visible x/y range and uses a white background; a file dialog asks for the file name.
+- **Save** — saves the graph as a PNG. Options: size (current view, 8 × 6 in at 150 dpi = 1200 × 900 px, or 10 × 5 in at 150 dpi = 1500 × 750 px — the default) and minimap (off by default); the legend is placed as set in the toolbar. The image keeps the visible x/y range and uses a white background; placed crosshairs and their value table are included; a file dialog asks for the file name.
 - **✕** — closes the graph panel (the toolbar **Graph** button toggles it too)
 
 ---
