@@ -97,8 +97,8 @@ Select one or more columns, then click **Graph**. The first column click in a ne
 
 | Action | Result |
 |---|---|
-| Left-click | Places a crosshair and scrolls the table to that row |
-| Right-click | Places a second (yellow) crosshair and scrolls the table to that row. The values at the crosshair(s) are listed in a small table over the plot's bottom-right corner — with both crosshairs placed, each column's value at crosshair 1 and 2 and their delta |
+| Left-click | Places a crosshair and scrolls the table to that row. The values at the crosshair are listed in a small table over the plot's bottom-right corner |
+| Right-click | Places a second (yellow) crosshair and scrolls the table to that row. With both crosshairs placed, the table lists each column's value at both crosshairs and their delta |
 | Drag a crosshair line | Near a crosshair the cursor becomes ↔; drag it left / right to move it (snaps to rows; the table follows either crosshair). The FFT pane's crosshair drags the same way, snapping to frequency points |
 | Left-drag | Zooms into the selected X range; Y range auto-fits the visible data |
 | Double-click | Resets zoom to show all data |

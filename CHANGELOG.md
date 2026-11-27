@@ -1,17 +1,19 @@
 # Changelog
 
-## Unreleased
-- Compare view: the pinned first column stays opaque on cells marked as different; crosshair value table headers show only the coloured dot
-- Graph Save: placed crosshairs and their value table are included in the PNG
-- Graph: the yellow (second) crosshair also scrolls the table when placed or dragged
-- Graph: crosshair values are shown as a table over the plot's bottom-right corner (with two crosshairs: both values and the deltas)
-- Graph: drag a crosshair line left / right (↔ cursor near it), also in the FFT pane
-- Graph defaults: legend on the right; Save size 10 × 5 in
-- Graph Save: 10 × 5 in (150 dpi) size option
-- Compare view gets the file-format features: per-side Scale/Offset auto-apply / auto-save, the selection pull-down and axis titles (left file's format), scroll to a saved selection, and the ‹ › ⌃ ⌄ arrows
+## 3.5.0
+### Table / compare view
+- Arrow buttons jump to selected columns scrolled out of view: ‹ › at the table's left / right edge, ⌃ ⌄ at the Header panel's top / bottom; the table and the Header panel move together
+- Compare view gets the file-format features: per-side Scale/Offset auto-apply / auto-save (Sync's time offsets aren't saved); the selection pull-down, saved selections and axis titles follow the left file's format; applying a selection selects the matched right columns too and scrolls to them; the ‹ › ⌃ ⌄ arrows
 - Compare tab right-click: Reveal Left File / Right File / Both Files in Explorer
-- Compare view: Reload after Swap keeps the swapped order
-- Arrow buttons (‹ › in the table, ⌃ ⌄ in the Header panel) jump to selected columns scrolled out of view; table and Header panel move together
+- Compare view: Swap is remembered by the extension, so Reload, Reveal and formats follow the swapped order
+- Compare view: the pinned first column stays opaque on cells marked as different
+
+### Graph
+- Crosshairs can be dragged left / right (↔ cursor near a line), snapping to rows; the FFT pane's crosshair too, snapping to frequency points
+- The yellow (second) crosshair also scrolls the table, when placed or dragged
+- Crosshair values are shown as a table over the plot's bottom-right corner (one crosshair: its values; two: both values and the deltas), headed by the crosshairs' colour dots
+- Save: 10 × 5 in (150 dpi) size option, now the default; the saved PNG includes placed crosshairs and their value table
+- Legend defaults to the right
 
 ## 3.4.0
 - Applying a saved selection scrolls the table and the Header panel to the selected columns (to where most of them are, when they don't all fit)
