@@ -401,6 +401,16 @@ function initColumnHover(container: HTMLElement): void {
   container.addEventListener('mouseleave', () => setHoveredColumns(null, null));
 }
 
+// Hovering a column in the Header panel lights up its line in the graph too.
+function initHeaderListHover(list: HTMLElement): void {
+  list.addEventListener('mouseover', e => {
+    const li = (e.target as HTMLElement).closest<HTMLElement>('li[data-col]');
+    const col = li ? parseInt(li.dataset.col!, 10) : NaN;
+    setHoveredColumns(isNaN(col) ? null : col, null);
+  });
+  list.addEventListener('mouseleave', () => setHoveredColumns(null, null));
+}
+
 function initCellTooltip(container: HTMLElement): void {
   container.addEventListener('mouseover', e => {
     const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-col-index], th[data-col-index]');
@@ -858,6 +868,7 @@ document.addEventListener('DOMContentLoaded', () => {
   addDragScroll(document.getElementById('table-container')!);
   initCellTooltip(document.getElementById('table-container')!);
   initColumnHover(document.getElementById('table-container')!);
+  initHeaderListHover(document.getElementById('header-panel-list')!);
   initColSearch();
   initHeaderPanel();
   onSelectionEscape(clearSelection);

@@ -1989,6 +1989,19 @@ function initColumnHover(side: Side, container: HTMLElement): void {
   container.addEventListener('mouseleave', () => setHoveredColumns(null, null));
 }
 
+// Hovering a row in the Header panel lights up that side's line in the graph,
+// following the same one-side rule as the table panes.
+function initHeaderListHover(list: HTMLElement): void {
+  list.addEventListener('mouseover', e => {
+    const li = (e.target as HTMLElement).closest<HTMLElement>('li[data-col][data-side]');
+    const col = li ? parseInt(li.dataset.col!, 10) : NaN;
+    if (!li || isNaN(col)) { setHoveredColumns(null, null); return; }
+    const left = li.dataset.side === 'left';
+    setHoveredColumns(left ? col : null, left ? null : col);
+  });
+  list.addEventListener('mouseleave', () => setHoveredColumns(null, null));
+}
+
 function initCellTooltip(container: HTMLElement): void {
   container.addEventListener('mouseover', e => {
     const td = (e.target as HTMLElement).closest<HTMLElement>('td[data-col-index], th[data-col-index]');
@@ -2372,6 +2385,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initCellTooltip(rightPane);
   initColumnHover('left', leftPane);
   initColumnHover('right', rightPane);
+  initHeaderListHover(document.getElementById('header-panel-list')!);
   initColSearch();
   initHeaderPanel();
   onSelectionEscape(clearSelection);
