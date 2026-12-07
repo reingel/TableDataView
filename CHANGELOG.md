@@ -1,6 +1,8 @@
 # Changelog
 
 ## 3.6.0
+- CP949 (EUC-KR) files are read correctly: a file that isn't valid UTF-8 is decoded as CP949; a UTF-8 BOM is dropped
+- Korean headers count as an index / time axis for the default x-axis (시간, 시각, 날짜, 일시, 일자, 초, 번호, 순번, 인덱스, 샘플, 스텝, 프레임)
 - Files over 512 MB open: files are read in chunks instead of as one string (which failed with "Invalid string length" / "Cannot create a string longer than …")
 - Hovering a column in the Header panel highlights its line in the graph, like hovering it in the table (compare view: only the hovered side's line)
 

@@ -1,7 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as path from 'path';
-import { StringDecoder } from 'string_decoder';
 import { LoadChannel, ParsedMeta, TextCells } from './types';
 import { detectDelimiter, splitLine, detectHeader, cellNumber } from './csvSplit';
 
@@ -27,31 +26,42 @@ const READ_CHUNK_BYTES = 4 * 1024 * 1024;
 // Lines sampled for delimiter / header detection (detectDelimiter looks at 20).
 const DETECT_LINES = 20;
 
-// Count newline bytes without decoding: an upper bound on the row count that
-// loadStart announces, so the webview can size its columns and show progress.
-async function countLines(filePath: string): Promise<number> {
+// One pass over the raw bytes: counts newlines (an upper bound on the row
+// count that loadStart announces, so the webview can size its columns and show
+// progress) and checks whether the file is valid UTF-8. A file that is not is
+// read as CP949 (EUC-KR superset; Korean Windows' default), which is what such
+// files almost always are here. 0x0A never occurs inside a CP949 character, so
+// the newline count holds for both.
+async function scanFile(filePath: string): Promise<{ lineCount: number; encoding: string }> {
   let count = 0;
   let lastByte = 0x0a;
+  let utf8: InstanceType<typeof TextDecoder> | null = new TextDecoder('utf-8', { fatal: true });
   for await (const buf of fs.createReadStream(filePath, { highWaterMark: READ_CHUNK_BYTES }) as AsyncIterable<Buffer>) {
     let i = -1;
     while ((i = buf.indexOf(0x0a, i + 1)) !== -1) count++;
     if (buf.length > 0) lastByte = buf[buf.length - 1];
+    if (utf8) {
+      try { utf8.decode(buf, { stream: true }); } catch { utf8 = null; }
+    }
   }
-  return lastByte === 0x0a ? count : count + 1;
+  if (utf8) {
+    try { utf8.decode(); } catch { utf8 = null; }
+  }
+  return { lineCount: lastByte === 0x0a ? count : count + 1, encoding: utf8 ? 'utf-8' : 'euc-kr' };
 }
 
-// Non-blank lines of a file, read and decoded in chunks. The whole file is
-// never held as one string: a single string over V8's max length (~512 MiB)
-// throws "Cannot create a string longer than ..." / ERR_STRING_TOO_LONG.
-async function* readLines(filePath: string): AsyncGenerator<string> {
-  const decoder = new StringDecoder('utf8');
+// Non-blank lines of a file, read and decoded in chunks (a leading BOM is
+// dropped). The whole file is never held as one string: a single string over
+// V8's max length (~512 MiB) throws "Cannot create a string longer than ...".
+async function* readLines(filePath: string, encoding: string): AsyncGenerator<string> {
+  const decoder = new TextDecoder(encoding);
   let rest = '';
   for await (const buf of fs.createReadStream(filePath, { highWaterMark: READ_CHUNK_BYTES }) as AsyncIterable<Buffer>) {
-    const parts = (rest + decoder.write(buf)).split(/\r?\n/);
+    const parts = (rest + decoder.decode(buf, { stream: true })).split(/\r?\n/);
     rest = parts.pop()!;
     for (const line of parts) if (line.trim() !== '') yield line;
   }
-  rest += decoder.end();
+  rest += decoder.decode();
   if (rest.trim() !== '') yield rest;
 }
 
@@ -66,8 +76,8 @@ export async function streamParseAndSend(
   seq: number
 ): Promise<string[]> {
   const fileName = path.basename(filePath);
-  const lineCount = await countLines(filePath);
-  const source = readLines(filePath);
+  const { lineCount, encoding } = await scanFile(filePath);
+  const source = readLines(filePath, encoding);
 
   // The first lines decide the delimiter and whether there is a header.
   const lines: string[] = [];

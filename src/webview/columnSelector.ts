@@ -11,7 +11,7 @@ export const SEQ_X = -1;
 let xAxisCol: number = SEQ_X;
 let defaultXAxisCol: number = SEQ_X;
 
-const X_HEADER_PATTERN = /^(time|times|t|sec|secs|second|seconds|ms|msec|msecs|date|datetime|timestamp|ts|index|idx|no|num|n|count|sample|samples|step|steps|frame|frames|epoch|iter|iteration|x)$/i;
+const X_HEADER_PATTERN = /^(time|times|t|sec|secs|second|seconds|ms|msec|msecs|date|datetime|timestamp|ts|index|idx|no|num|n|count|sample|samples|step|steps|frame|frames|epoch|iter|iteration|x|시간|시각|초|날짜|일시|일자|번호|순번|인덱스|샘플|스텝|프레임)$/i;
 
 function isMonotonicNumeric(rows: TableRows, col: number): boolean {
   const lim = Math.min(rows.length, 500);
@@ -36,7 +36,7 @@ function isMonotonicNumeric(rows: TableRows, col: number): boolean {
 export function detectDefaultXAxis(headers: string[], rows: TableRows): number {
   if (headers.length === 0) return SEQ_X;
   const h = (headers[0] ?? '').trim().toLowerCase();
-  if (X_HEADER_PATTERN.test(h) || h.includes('time') || h.includes('date')) return 0;
+  if (X_HEADER_PATTERN.test(h) || /time|date|시간|시각|날짜|일시/.test(h)) return 0;
   if (isMonotonicNumeric(rows, 0)) return 0;
   return SEQ_X;
 }
