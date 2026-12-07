@@ -104,16 +104,12 @@ export class CompareViewProvider {
         }
       }
 
-      // Parse and stream one file at a time. streamParseAndSend keeps peak
-      // memory to a single chunk's worth and yields to the event loop between
-      // chunks, so even two large files do not block the extension host or
-      // produce a webview message larger than V8's max string length (~512 MiB).
-      let leftContent: string | null = await fs.promises.readFile(uri1.fsPath, 'utf-8');
-      const leftHeaders = await streamParseAndSend(panel, leftContent, uri1.fsPath, 'left', seq);
-      leftContent = null; // release the first file before reading the second
-
-      const rightContent = await fs.promises.readFile(uri2.fsPath, 'utf-8');
-      const rightHeaders = await streamParseAndSend(panel, rightContent, uri2.fsPath, 'right', seq);
+      // Read, parse and stream one file at a time. streamParseAndSend reads in
+      // chunks (never one string over V8's ~512 MiB limit), keeps peak memory
+      // to a chunk's worth and yields between chunks, so even two large files
+      // do not block the extension host.
+      const leftHeaders = await streamParseAndSend(panel, uri1.fsPath, 'left', seq);
+      const rightHeaders = await streamParseAndSend(panel, uri2.fsPath, 'right', seq);
       // After both files: the webview applies Scale/Offset once the data is in.
       await this.formats.setFile(panel, 'left', uri1, leftHeaders);
       await this.formats.setFile(panel, 'right', uri2, rightHeaders);

@@ -1,6 +1,7 @@
 # Changelog
 
 ## 3.6.0
+- Files over 512 MB open: files are read in chunks instead of as one string (which failed with "Invalid string length" / "Cannot create a string longer than …")
 - Hovering a column in the Header panel highlights its line in the graph, like hovering it in the table (compare view: only the hovered side's line)
 
 ## 3.5.0

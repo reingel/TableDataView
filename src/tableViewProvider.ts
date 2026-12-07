@@ -91,11 +91,9 @@ export class TableViewProvider {
         );
       }
 
-      // Async read so the extension host is not blocked while the (possibly
-      // hundreds of MB) file is loaded; streamParseAndSend then parses and
-      // streams it incrementally, yielding between chunks.
-      const content = await fs.promises.readFile(uri.fsPath, 'utf-8');
-      const headers = await streamParseAndSend(panel, content, uri.fsPath, 'single', seq);
+      // streamParseAndSend reads the file in chunks (never one huge string,
+      // which fails past ~512 MiB) and streams it to the webview.
+      const headers = await streamParseAndSend(panel, uri.fsPath, 'single', seq);
       await this.formats.setFile(panel, 'single', uri, headers);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
