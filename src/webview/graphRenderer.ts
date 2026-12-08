@@ -483,32 +483,44 @@ function decimate(s: Series, xMin: number, xMax: number, buckets: number): DataP
   return out;
 }
 
-const xRangeCache = new WeakMap<Series, { min: number; max: number } | null>();
+type XRange = { min: number; max: number };
+const xExtentCache = new WeakMap<Float64Array, { n: number; r: XRange | null }>();
 
-function seriesXRange(s: Series): { min: number; max: number } | null {
-  if (xRangeCache.has(s)) return xRangeCache.get(s)!;
+// x extent of the first n rows: of the x-axis column's finite values, or of the
+// row numbers when xs is null.
+function xExtent(xs: Float64Array | null, n: number): XRange | null {
+  if (n <= 0) return null;
+  if (!xs) return { min: 1, max: n };
+  const hit = xExtentCache.get(xs);
+  if (hit && hit.n === n) return hit.r;
   let min = Infinity, max = -Infinity;
-  for (let i = 0; i < s.n; i++) {
-    const x = seriesX(s, i);
-    if (!isFinite(x) || !isFinite(s.ys[i])) continue;
+  for (let i = 0; i < n && i < xs.length; i++) {
+    const x = xs[i];
+    if (!isFinite(x)) continue;
     if (x < min) min = x;
     if (x > max) max = x;
   }
   const r = min === Infinity ? null : { min, max };
-  xRangeCache.set(s, r);
+  xExtentCache.set(xs, { n, r });
   return r;
 }
 
-// Full (un-zoomed) x extent of everything plotted.
-function computeXRange(): { min: number; max: number } | null {
-  let min = Infinity, max = -Infinity;
-  for (const s of buildSeries()) {
-    const r = seriesXRange(s);
-    if (!r) continue;
-    if (r.min < min) min = r.min;
-    if (r.max > max) max = r.max;
-  }
-  return min === Infinity ? null : { min, max };
+// Full (un-zoomed) x extent. Taken from the x axis (x-axis column or row
+// numbers) alone, not from the plotted columns, so changing which columns are
+// selected (click or a saved selection) never moves the x range.
+function computeXRange(): XRange | null {
+  if (buildSeries().length === 0) return null;
+  const leftXs = colUsedAsX() ? lastSrc.column(lastXAxisCol) : null;
+  const rd = lastRightData;
+  if (!rd) return xExtent(leftXs, lastSrc.rowCount);
+  if (diffMode !== 'original') return xExtent(leftXs, Math.min(lastSrc.rowCount, rd.src.rowCount));
+  const useRightColAsX = rd.selectedCols.includes(rd.xAxisCol) && (rd.xAxisIsOriginal ?? true);
+  const ranges = [
+    xExtent(leftXs, lastSrc.rowCount),
+    xExtent(useRightColAsX ? rd.src.column(rd.xAxisCol) : null, rd.src.rowCount),
+  ].filter((r): r is XRange => r !== null);
+  if (ranges.length === 0) return null;
+  return { min: Math.min(...ranges.map(r => r.min)), max: Math.max(...ranges.map(r => r.max)) };
 }
 
 // One bucket per canvas pixel.
