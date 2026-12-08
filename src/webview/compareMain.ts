@@ -2,7 +2,7 @@ import { initGraphSave } from './graphSave';
 import { ExtensionToWebviewMessage } from '../types';
 import { TableBuilder, TableFile } from './tableData';
 import { getColumnStore } from './columnCache';
-import { renderGraph, GraphSource, getVisibleXWindow, resetZoom, resetCrosshairs, hideCrosshairs, closeGraph, setLineWidth, setMarkerStyle, setLegendPosition, LegendPosition, setRowHighlightCallback, setExtraYValuesCallback, setCrosshairToRow, setHoveredColumns, updateViewport, setGraphDiffMode } from './graphRenderer';
+import { renderGraph, GraphSource, getVisibleXWindow, resetZoom, resetCrosshairs, hideCrosshairs, closeGraph, setLineWidth, setMarkerStyle, setLegendPosition, LegendPosition, setRowHighlightCallback, setExtraYValuesCallback, setCrosshairToRow, setHoveredColumns, updateViewport, setGraphDiffMode, setRowAlignment, RowAlignment } from './graphRenderer';
 import { detectDefaultXAxis, SEQ_X, onSelectionEscape } from './columnSelector';
 import { initPresets, onFormatInfo, scheduleScaleOffsetSave, onSelectionChanged } from './presets';
 import { initSelectionNav, updateSelectionNav, revealTargets, NavTarget } from './selectionNav';
@@ -27,6 +27,151 @@ let commonRowCount = 0;
 function sideRowCount(side: Side): number {
   const data = side === 'left' ? leftData : rightData;
   return data ? data.rows.length : 0;
+}
+
+// ---- Row alignment ----
+// Display rows of the two panes. When both files have an x-axis (time) column
+// that only goes up, rows are lined up by time: the same time sits on the same
+// line, and a time only one file has leaves the other pane blank there. Else
+// (or when that comes out the same as matching row numbers) null: display row
+// = data row on both sides.
+let rowMap: RowAlignment | null = null;
+let rowMapKey = '';
+let rowMapData: [TableFile | null, TableFile | null] = [null, null];
+
+// A side's data row at a display row; -1 when that file has none there.
+function dataRow(side: Side, disp: number): number {
+  if (rowMap) return disp >= 0 && disp < rowMap.count ? rowMap[side][disp] : -1;
+  return disp >= 0 && disp < sideRowCount(side) ? disp : -1;
+}
+
+// The display row of a side's data row.
+function dispRow(side: Side, row: number): number {
+  return rowMap ? (side === 'left' ? rowMap.leftDisp : rowMap.rightDisp)[row] : row;
+}
+
+// Calls fn for every display row where both files have a row (the only ones
+// whose values compare), until fn returns true.
+function forEachPair(fn: (disp: number, lr: number, rr: number) => boolean | void): void {
+  if (rowMap) {
+    for (let d = 0; d < rowMap.count; d++) {
+      const lr = rowMap.left[d], rr = rowMap.right[d];
+      if (lr >= 0 && rr >= 0 && fn(d, lr, rr)) return;
+    }
+  } else {
+    for (let i = 0; i < commonRowCount; i++) if (fn(i, i, i)) return;
+  }
+}
+
+function nonDecreasing(xs: Float64Array, n: number): boolean {
+  let prev = -Infinity;
+  for (let i = 0; i < n; i++) {
+    const v = xs[i];
+    if (!isFinite(v)) continue;
+    if (v < prev) return false;
+    prev = v;
+  }
+  return true;
+}
+
+// Median step between consecutive times (from the first 1000 steps); 0 if none.
+function typicalStep(xs: Float64Array, n: number): number {
+  const steps: number[] = [];
+  let prev = NaN;
+  for (let i = 0; i < n && steps.length < 1000; i++) {
+    const v = xs[i];
+    if (!isFinite(v)) continue;
+    if (isFinite(prev) && v > prev) steps.push(v - prev);
+    prev = v;
+  }
+  if (steps.length === 0) return 0;
+  steps.sort((a, b) => a - b);
+  return steps[steps.length >> 1];
+}
+
+function computeRowAlignment(): RowAlignment | null {
+  if (!leftData || !rightData) return null;
+  const xl = xAxisCol.left, xr = xAxisCol.right;
+  if (xl < 0 || xr < 0 || !isXAxisOriginal('left') || !isXAxisOriginal('right')) return null;
+  const L = effectiveColumn('left', xl), R = effectiveColumn('right', xr);
+  const nl = leftData.rows.length, nr = rightData.rows.length;
+  if (!nonDecreasing(L, nl) || !nonDecreasing(R, nr)) return null;
+  // Times closer than half a sample step are the same time (float noise, or a
+  // small unsynced offset).
+  const steps = [typicalStep(L, nl), typicalStep(R, nr)].filter(s => s > 0);
+  const tol = steps.length ? 0.5 * Math.min(...steps) : 0;
+  const same = (a: number, b: number) => Math.abs(a - b) <= tol || (!isFinite(a) && !isFinite(b));
+
+  // Same times on the same row numbers: nothing to align.
+  let identical = true;
+  for (let i = 0, n = Math.min(nl, nr); i < n; i++) if (!same(L[i], R[i])) { identical = false; break; }
+  if (identical) return null;
+
+  const cap = nl + nr;
+  const x = new Float64Array(cap), left = new Int32Array(cap), right = new Int32Array(cap);
+  const leftDisp = new Int32Array(nl), rightDisp = new Int32Array(nr);
+  let i = 0, j = 0, k = 0;
+  const emit = (li: number, ri: number, t: number) => {
+    x[k] = t; left[k] = li; right[k] = ri;
+    if (li >= 0) leftDisp[li] = k;
+    if (ri >= 0) rightDisp[ri] = k;
+    k++;
+  };
+  while (i < nl || j < nr) {
+    // A row without a time keeps its place in its own file's order.
+    if (i < nl && !isFinite(L[i])) { emit(i++, -1, NaN); continue; }
+    if (j < nr && !isFinite(R[j])) { emit(-1, j++, NaN); continue; }
+    if (j >= nr) { emit(i, -1, L[i]); i++; continue; }
+    if (i >= nl) { emit(-1, j, R[j]); j++; continue; }
+    if (same(L[i], R[j])) { emit(i, j, L[i]); i++; j++; }
+    else if (L[i] < R[j]) { emit(i, -1, L[i]); i++; }
+    else { emit(-1, j, R[j]); j++; }
+  }
+  return { count: k, x: x.slice(0, k), left: left.slice(0, k), right: right.slice(0, k), leftDisp, rightDisp };
+}
+
+// Recomputes the alignment when the data, the x-axis columns or their
+// transforms changed. Keeps the crosshair on the same data row. Returns
+// whether the display rows changed.
+function updateRowAlignment(): boolean {
+  if (!leftData || !rightData) return false;
+  const xl = xAxisCol.left, xr = xAxisCol.right;
+  const key = [xl, xr, xl >= 0 ? transformKey('left', xl) : '', xr >= 0 ? transformKey('right', xr) : '',
+    isXAxisOriginal('left'), isXAxisOriginal('right')].join('/');
+  if (key === rowMapKey && rowMapData[0] === leftData && rowMapData[1] === rightData) return false;
+  rowMapKey = key;
+  rowMapData = [leftData, rightData];
+
+  const oldMap = rowMap;
+  const oldRows = (d: number): [number, number] => oldMap
+    ? (d >= 0 && d < oldMap.count ? [oldMap.left[d], oldMap.right[d]] : [-1, -1])
+    : [d, d];
+  const nl = leftData.rows.length, nr = rightData.rows.length;
+  const next = computeRowAlignment();
+  // Display row of what was at display row d before.
+  const remap = (d: number): number | null => {
+    const [lr, rr] = oldRows(d);
+    if (lr >= 0 && lr < nl) return next ? next.leftDisp[lr] : lr;
+    if (rr >= 0 && rr < nr) return next ? next.rightDisp[rr] : rr;
+    return null;
+  };
+  if (crosshairRowIdx !== null) crosshairRowIdx = remap(crosshairRowIdx);
+
+  rowMap = next;
+  if (rowMap) {
+    displayRowCount = rowMap.count;
+    let c = 0;
+    for (let d = 0; d < rowMap.count; d++) if (rowMap.left[d] >= 0 && rowMap.right[d] >= 0) c++;
+    commonRowCount = c;
+  } else {
+    displayRowCount = Math.max(nl, nr);
+    commonRowCount = Math.min(nl, nr);
+  }
+  // Which rows are compared changed.
+  pairDiffCache.clear();
+  setRowAlignment(rowMap, remap);
+  updateRowNotice();
+  return true;
 }
 
 // leftColIdx → rightColIdx
@@ -88,8 +233,9 @@ function cellKeyFn(side: Side, col: number): (row: number) => number | string {
 
 function columnsDiffer(li: number, ri: number): boolean {
   const L = cellKeyFn('left', li), R = cellKeyFn('right', ri);
-  for (let i = 0; i < commonRowCount; i++) if (L(i) !== R(i)) return true;
-  return false;
+  let differs = false;
+  forEachPair((_d, lr, rr) => (differs = L(lr) !== R(rr)));
+  return differs;
 }
 
 function computeDiffColumns(): void {
@@ -307,14 +453,14 @@ function buildDiffStatsHtml(): string {
     const ri = columnMapping.get(li);
     if (ri === undefined) continue;
     let maxAbsDiff = -1;
-    let maxRow = -1;
+    let maxRow = -1;  // left data row
     const L = effectiveColumn('left', li), R = effectiveColumn('right', ri);
-    for (let i = 0; i < commonRowCount; i++) {
-      const lv = L[i], rv = R[i];
-      if (!isFinite(lv) || !isFinite(rv)) continue;
+    forEachPair((_d, lr, rr) => {
+      const lv = L[lr], rv = R[rr];
+      if (!isFinite(lv) || !isFinite(rv)) return;
       const d = Math.abs(lv - rv);
-      if (d > maxAbsDiff) { maxAbsDiff = d; maxRow = i; }
-    }
+      if (d > maxAbsDiff) { maxAbsDiff = d; maxRow = lr; }
+    });
     if (maxRow < 0) continue;
     const colName = leftData.headers[li];
     let atStr: string;
@@ -330,6 +476,9 @@ function buildDiffStatsHtml(): string {
 }
 
 function updateToolbar(): void {
+  // A changed x-axis column re-lines the rows up (before the graph reads them).
+  const realigned = updateRowAlignment();
+  if (realigned) scheduleRender();
   onSelectionChanged();
   updateSelectionNav();
   const hasLeft = selectedCols.left.size > 0;
@@ -359,6 +508,7 @@ function updateToolbar(): void {
       { headers: rightData.headers, src: graphSource('right'), selectedCols: Array.from(selectedCols.right), xAxisCol: xAxisCol.right, xAxisIsOriginal: isXAxisOriginal('right') },
       isXAxisOriginal('left')
     );
+    if (realigned) syncViewport(true);
   }
 }
 
@@ -441,9 +591,12 @@ function scheduleRender(): void {
     renderPending = true;
     requestAnimationFrame(() => {
       renderPending = false;
+      // A time column's offset (e.g. Sync) re-lines the rows up.
+      const realigned = updateRowAlignment();
       computeDiffColumns();
       renderBody('left');
       renderBody('right');
+      if (realigned && isGraphOpen()) { updateToolbar(); syncViewport(true); }
     });
   }
 }
@@ -498,12 +651,19 @@ function renderBody(side: Side): void {
   };
 
   const frag = document.createDocumentFragment();
+  const other = otherSide(side);
   for (let i = start; i <= end; i++) {
-    const row = data.rows.row(i);
+    // i: display row; r: this file's row there, ro: the other file's.
+    const r = dataRow(side, i);
+    const ro = dataRow(other, i);
+    const row = r >= 0 ? data.rows.row(r) : undefined;
     const tr = document.createElement('tr');
+    // Display row: the same line in both panes (crosshair, click to go to).
+    tr.dataset.rowIndex = String(i);
     if (!row) {
-      // This file has fewer rows than the other one: a blank filler row keeps
-      // both panes the same height so their scroll positions stay aligned.
+      // No row of this file here (it is shorter, or has no sample at this
+      // time): a blank filler row keeps the panes' lines aligned.
+      tr.className = 'filler-row';
       const td = document.createElement('td');
       td.colSpan = colCount + 1;
       td.className = 'missing-row';
@@ -512,10 +672,9 @@ function renderBody(side: Side): void {
       frag.appendChild(tr);
       continue;
     }
-    tr.dataset.rowIndex = String(i);
 
     const tdNum = document.createElement('td');
-    tdNum.textContent = String(i + 1);
+    tdNum.textContent = String(r + 1);
     tdNum.className = 'row-num-cell align-right';
     tr.appendChild(tdNum);
 
@@ -527,10 +686,10 @@ function renderBody(side: Side): void {
       let displayVal: string;
       let extraCls = '';
       if (inDiff) {
-        displayVal = getDiffValue(side, i, j);
+        displayVal = getDiffValue(side, r, j);
         extraCls = ' diff-col';
       } else if (movAvgWin !== undefined) {
-        displayVal = getMovAvgValue(side, i, j, movAvgWin);
+        displayVal = getMovAvgValue(side, r, j, movAvgWin);
         extraCls = ' movavg-col';
       } else {
         displayVal = row[j];
@@ -543,8 +702,8 @@ function renderBody(side: Side): void {
         displayVal = toHexDisplay(displayVal);
         extraCls += ' hex-col';
       }
-      const keys = i < commonRowCount ? keysFor(j) : undefined;
-      if (keys && keys[0](i) !== keys[1](i)) extraCls += ' value-diff';
+      const keys = ro >= 0 ? keysFor(j) : undefined;
+      if (keys && keys[0](r) !== keys[1](ro)) extraCls += ' value-diff';
       td.textContent = displayVal;
       td.dataset.colIndex = String(j);
       td.dataset.side = side;
@@ -1054,71 +1213,67 @@ function navigateToRow(rowIdx: number): void {
   if (!graphContainer.classList.contains('hidden')) setCrosshairToRow(rowIdx);
 }
 
-function gotoNextDiff(side: Side, colIdx: number): void {
-  const otherCol = getMappedCol(side, colIdx);
-  if (otherCol === undefined) return;
-  const mine = cellKeyFn(side, colIdx), theirs = cellKeyFn(otherSide(side), otherCol);
-  const start = (crosshairRowIdx !== null ? crosshairRowIdx + 1 : 0);
-  for (let pass = 0; pass < 2; pass++) {
-    const from = pass === 0 ? start : 0;
-    const to = pass === 0 ? commonRowCount : Math.min(crosshairRowIdx ?? 0, commonRowCount);
-    for (let i = from; i < to; i++) {
-      if (mine(i) !== theirs(i)) {
-        navigateToRow(i);
-        return;
-      }
-    }
+// Walks the display rows from the crosshair's (excluded; from the first / last
+// one without a crosshair) in direction dir, wrapping around, and goes to the
+// first one hit accepts.
+function gotoDisplayRow(dir: 1 | -1, hit: (disp: number) => boolean): void {
+  const n = displayRowCount;
+  if (n === 0) return;
+  const from = crosshairRowIdx ?? (dir === 1 ? -1 : n);
+  const steps = crosshairRowIdx === null ? n : n - 1;
+  for (let k = 1; k <= steps; k++) {
+    const d = ((from + dir * k) % n + n) % n;
+    if (hit(d)) { navigateToRow(d); return; }
   }
 }
 
-function gotoPrevDiff(side: Side, colIdx: number): void {
+// Display rows where both files have a row and the pair's values differ.
+function pairDiffers(side: Side, colIdx: number): ((disp: number) => boolean) | null {
   const otherCol = getMappedCol(side, colIdx);
-  if (otherCol === undefined) return;
-  const mine = cellKeyFn(side, colIdx), theirs = cellKeyFn(otherSide(side), otherCol);
-  const start = Math.min(crosshairRowIdx !== null ? crosshairRowIdx - 1 : commonRowCount - 1, commonRowCount - 1);
-  for (let pass = 0; pass < 2; pass++) {
-    const from = pass === 0 ? start : commonRowCount - 1;
-    const to = pass === 0 ? -1 : (crosshairRowIdx ?? commonRowCount);
-    for (let i = from; i > to; i--) {
-      if (mine(i) !== theirs(i)) {
-        navigateToRow(i);
-        return;
-      }
-    }
-  }
+  if (otherCol === undefined) return null;
+  const other = otherSide(side);
+  const mine = cellKeyFn(side, colIdx), theirs = cellKeyFn(other, otherCol);
+  return d => {
+    const r = dataRow(side, d), ro = dataRow(other, d);
+    return r >= 0 && ro >= 0 && mine(r) !== theirs(ro);
+  };
+}
+
+function gotoNextDiff(side: Side, colIdx: number): void {
+  const hit = pairDiffers(side, colIdx);
+  if (hit) gotoDisplayRow(1, hit);
+}
+
+function gotoPrevDiff(side: Side, colIdx: number): void {
+  const hit = pairDiffers(side, colIdx);
+  if (hit) gotoDisplayRow(-1, hit);
 }
 
 function gotoMaxDiff(side: Side, colIdx: number): void {
   const otherCol = getMappedCol(side, colIdx);
   if (otherCol === undefined) return;
+  const other = otherSide(side);
   let maxDiff = -1;
   let maxRow = -1;
-  const A = effectiveColumn(side, colIdx), B = effectiveColumn(otherSide(side), otherCol);
-  for (let i = 0; i < commonRowCount; i++) {
-    const lv = A[i], rv = B[i];
-    if (!isFinite(lv) || !isFinite(rv)) continue;
-    const d = Math.abs(lv - rv);
-    if (d > maxDiff) { maxDiff = d; maxRow = i; }
-  }
+  const A = effectiveColumn(side, colIdx), B = effectiveColumn(other, otherCol);
+  forEachPair((disp, lr, rr) => {
+    const av = A[side === 'left' ? lr : rr], bv = B[side === 'left' ? rr : lr];
+    if (!isFinite(av) || !isFinite(bv)) return;
+    const d = Math.abs(av - bv);
+    if (d > maxDiff) { maxDiff = d; maxRow = disp; }
+  });
   if (maxRow < 0) return;
   navigateToRow(maxRow);
 }
 
 function gotoNaN(side: Side, colIdx: number, dir: 1 | -1): void {
-  const n = sideRowCount(side);
-  if (n === 0) return;
+  if (sideRowCount(side) === 0) return;
   // Wrap around so repeated invocations walk through every gap in the column.
-  const start = crosshairRowIdx !== null
-    ? crosshairRowIdx + dir
-    : (dir === 1 ? 0 : n - 1);
   const vals = effectiveColumn(side, colIdx);
-  for (let k = 0; k < n; k++) {
-    const i = ((start + dir * k) % n + n) % n;
-    if (!isFinite(vals[i])) {
-      navigateToRow(i);
-      return;
-    }
-  }
+  gotoDisplayRow(dir, d => {
+    const r = dataRow(side, d);
+    return r >= 0 && !isFinite(vals[r]);
+  });
 }
 
 function saveCompareReloadState(): void {
@@ -1355,7 +1510,7 @@ function initPane(side: Side, data: TableFile): void {
   renderBody(side);
 
   requestAnimationFrame(() => {
-    const firstRow = document.querySelector(`#${side}-data-body tr[data-row-index]`) as HTMLElement | null;
+    const firstRow = document.querySelector(`#${side}-data-body tr[data-row-index]:not(.filler-row)`) as HTMLElement | null;
     if (firstRow) {
       const h = firstRow.getBoundingClientRect().height;
       if (h > 0) ROW_HEIGHT = h;
@@ -1871,13 +2026,22 @@ function updateFileLabels(): void {
   while (common < lParts.length - 1 && common < rParts.length - 1 && lParts[common] === rParts[common]) common++;
   document.getElementById('left-file-name')!.textContent = lParts.slice(common).join(sep);
   document.getElementById('right-file-name')!.textContent = rParts.slice(common).join(sep);
+  updateRowNotice();
+}
 
-  if (leftData.truncated || rightData.truncated || leftData.rows.length !== rightData.rows.length) {
-    document.getElementById('truncate-notice')!.textContent =
-      `Rows ${leftData.rows.length.toLocaleString()} / ${rightData.rows.length.toLocaleString()} (values compared over first ${commonRowCount.toLocaleString()})`;
-    document.getElementById('truncate-notice')!.classList.remove('hidden');
+// Row counts, and which rows the values are compared over.
+function updateRowNotice(): void {
+  if (!leftData || !rightData) return;
+  const notice = document.getElementById('truncate-notice')!;
+  const counts = `Rows ${leftData.rows.length.toLocaleString()} / ${rightData.rows.length.toLocaleString()}`;
+  if (rowMap) {
+    notice.textContent = `${counts} (aligned by ${leftData.headers[xAxisCol.left]}: ${commonRowCount.toLocaleString()} common times)`;
+    notice.classList.remove('hidden');
+  } else if (leftData.truncated || rightData.truncated || leftData.rows.length !== rightData.rows.length) {
+    notice.textContent = `${counts} (values compared over first ${commonRowCount.toLocaleString()})`;
+    notice.classList.remove('hidden');
   } else {
-    document.getElementById('truncate-notice')!.classList.add('hidden');
+    notice.classList.add('hidden');
   }
 }
 
@@ -1897,6 +2061,12 @@ function swapSides(): void {
   [offsets.left, offsets.right] = [offsets.right, offsets.left];
   [colWidths.left, colWidths.right] = [colWidths.right, colWidths.left];
   [lastClickedCol.left, lastClickedCol.right] = [lastClickedCol.right, lastClickedCol.left];
+  // The current alignment seen from the swapped sides, so the crosshair keeps its row.
+  if (rowMap) {
+    rowMap = { ...rowMap, left: rowMap.right, right: rowMap.left, leftDisp: rowMap.rightDisp, rightDisp: rowMap.leftDisp };
+  }
+  rowMapKey = '';
+  updateRowAlignment();
 
   // Manual overrides are keyed by left-column index; swapping which physical
   // side is "left" would invert their meaning, so drop them and let the
@@ -1924,6 +2094,11 @@ function commitCompareData(left: TableFile, right: TableFile): void {
     rightData = right;
     displayRowCount = Math.max(leftData.rows.length, rightData.rows.length);
     commonRowCount = Math.min(leftData.rows.length, rightData.rows.length);
+    // Row numbers until the x-axis columns are known (updateToolbar below aligns by time).
+    rowMap = null;
+    rowMapKey = '';
+    crosshairRowIdx = null;
+    setRowAlignment(null);
     buildColumnMapping(leftData.headers, rightData.headers);
     applyMatchOverrides();
 
@@ -2088,6 +2263,7 @@ function closeGraphPane(): void {
 
 function showGraph(): void {
   if (!leftData || !rightData) return;
+  if (updateRowAlignment()) scheduleRender();
   resetZoom();
   resetCrosshairs();
   renderGraph(

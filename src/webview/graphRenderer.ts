@@ -328,11 +328,14 @@ type DataPoint = { x: number; y: number; rowIdx: number };
 const GAP_POINT: DataPoint = { x: NaN, y: NaN, rowIdx: -1 };
 
 // One plotted line before decimation: its full x/y columns (xs null = row
-// number) plus the styling every dataset cut from it shares.
+// number) plus the styling every dataset cut from it shares. rows: the graph
+// row of each point, when that isn't the side's own row (L/R difference of
+// time-aligned files).
 type Series = {
   xs: Float64Array | null; ys: Float64Array; n: number;
   label: string; color: string; dash?: number[];
   col: number; rightCol?: number; side: 'left' | 'right';
+  rows?: Int32Array;
 };
 
 // Rebuilt only when the plotted data changes (renderGraph / diff mode), so
@@ -343,9 +346,81 @@ function seriesX(s: Series, i: number): number {
   return s.xs ? s.xs[i] : i + 1;
 }
 
-// x coordinate of a (left-side) row on the graph.
-function rowX(rowIdx: number): number {
+// ---- Row alignment (compare view) ----
+// The crosshair, the table's viewport box and the value readout work in
+// "graph rows". Without an alignment a graph row is the same data row on both
+// sides. When the compare view lines its files up by time, graph rows are its
+// display rows and each side maps one to its own data row (-1: that file has
+// no sample at that time).
+export type RowAlignment = {
+  count: number;
+  x: Float64Array;          // time of each display row
+  left: Int32Array;         // display row -> left data row or -1
+  right: Int32Array;        // display row -> right data row or -1
+  leftDisp: Int32Array;     // left data row -> display row
+  rightDisp: Int32Array;    // right data row -> display row
+};
+let rowAlignment: RowAlignment | null = null;
+
+// remap: old graph row -> new one (null: drop the crosshair), for crosshairs
+// placed under the previous alignment.
+export function setRowAlignment(a: RowAlignment | null, remap?: (row: number) => number | null): void {
+  if (a === rowAlignment) return;
+  rowAlignment = a;
+  seriesCache = null;
+  const move = (r: number | null): number | null => (r === null ? null : remap ? remap(r) : null);
+  crosshairOrigRowIdx = move(crosshairOrigRowIdx);
+  crosshairDataX = crosshairOrigRowIdx === null ? null : rowX(crosshairOrigRowIdx);
+  crosshair2OrigRowIdx = move(crosshair2OrigRowIdx);
+  crosshair2DataX = crosshair2OrigRowIdx === null ? null : rowX(crosshair2OrigRowIdx);
+}
+
+// The alignment, while both sides plot against their time columns (it means
+// nothing for a graph against row numbers).
+function aligned(): RowAlignment | null {
+  const rd = lastRightData;
+  if (!rowAlignment || !rd || !colUsedAsX()) return null;
+  return rd.selectedCols.includes(rd.xAxisCol) && (rd.xAxisIsOriginal ?? true) ? rowAlignment : null;
+}
+
+function graphRowCount(): number {
+  return aligned()?.count ?? lastSrc.rowCount;
+}
+
+// Data row of one side at a graph row; -1 when that side has none.
+function sideRow(side: 'left' | 'right', row: number): number {
+  const a = aligned();
+  if (a) return row >= 0 && row < a.count ? a[side][row] : -1;
+  const n = side === 'left' ? lastSrc.rowCount : lastRightData?.src.rowCount ?? 0;
+  return row >= 0 && row < n ? row : -1;
+}
+
+// Graph row of a side's data row.
+function graphRowOf(side: 'left' | 'right', row: number): number {
+  const a = aligned();
+  return a ? (side === 'left' ? a.leftDisp : a.rightDisp)[row] : row;
+}
+
+// x coordinate of a left data row.
+function leftRowX(rowIdx: number): number {
   return colUsedAsX() ? lastSrc.column(lastXAxisCol)[rowIdx] : rowIdx + 1;
+}
+
+// x coordinate of a graph row.
+function rowX(rowIdx: number): number {
+  const a = aligned();
+  return a ? a.x[rowIdx] : leftRowX(rowIdx);
+}
+
+// x extent of graph rows [startRow, endRow], skipping rows without a usable x
+// (outside the data, non-numeric time). Null when none has one.
+function rowsXSpan(startRow: number, endRow: number): { min: number; max: number } | null {
+  const n = graphRowCount();
+  const si = Math.max(0, startRow), ei = Math.min(n - 1, endRow);
+  let a = si, b = ei;
+  while (a <= ei && !isFinite(rowX(a))) a++;
+  while (b >= a && !isFinite(rowX(b))) b--;
+  return a <= b ? { min: rowX(a), max: rowX(b) } : null;
 }
 
 const monotonicCache = new WeakMap<Float64Array, boolean>();
@@ -377,20 +452,39 @@ function buildSeries(): Series[] {
 
   if (diffMode !== 'original' && rd) {
     const rightDataCols = getRightDataCols();
-    const n = Math.min(lastSrc.rowCount, rd.src.rowCount);
     const prefix = diffMode === '|L-R|' ? '|Δ|' : 'Δ';
+    // Pairs of rows to subtract: same row number, or with time-aligned files
+    // the display rows where both have a sample (only those, so a file sampled
+    // twice as fast doesn't break the line at every other row).
+    const a = aligned();
+    let li: Int32Array, ri: Int32Array, pxs: Float64Array | null = xs, rows: Int32Array | undefined;
+    if (a) {
+      let m = 0;
+      for (let g = 0; g < a.count; g++) if (a.left[g] >= 0 && a.right[g] >= 0) m++;
+      li = new Int32Array(m); ri = new Int32Array(m); rows = new Int32Array(m); pxs = new Float64Array(m);
+      for (let g = 0, k = 0; g < a.count; g++) {
+        if (a.left[g] < 0 || a.right[g] < 0) continue;
+        li[k] = a.left[g]; ri[k] = a.right[g]; rows[k] = g; pxs[k] = a.x[g]; k++;
+      }
+    } else {
+      const n = Math.min(lastSrc.rowCount, rd.src.rowCount);
+      li = new Int32Array(n); ri = li;
+      for (let i = 0; i < n; i++) li[i] = i;
+    }
     dataCols.forEach((leftCol, colorIdx) => {
       const rc = rightDataCols[colorIdx];
       if (rc === undefined) return;
       const lv = lastSrc.column(leftCol);
       const rv = rd.src.column(rc);
+      const n = li.length;
       const ys = new Float64Array(n);
       for (let i = 0; i < n; i++) {
-        ys[i] = diffMode === 'R-L' ? rv[i] - lv[i] : diffMode === '|L-R|' ? Math.abs(lv[i] - rv[i]) : lv[i] - rv[i];
+        const l = lv[li[i]], r = rv[ri[i]];
+        ys[i] = diffMode === 'R-L' ? r - l : diffMode === '|L-R|' ? Math.abs(l - r) : l - r;
       }
       out.push({
-        xs, ys, n, label: `${prefix}${lastHeaders[leftCol]}`, color: PALETTE[colorIdx % PALETTE.length],
-        col: leftCol, rightCol: rc, side: 'left',
+        xs: pxs, ys, n, label: `${prefix}${lastHeaders[leftCol]}`, color: PALETTE[colorIdx % PALETTE.length],
+        col: leftCol, rightCol: rc, side: 'left', rows,
       });
     });
   } else {
@@ -513,7 +607,7 @@ function computeXRange(): XRange | null {
   const leftXs = colUsedAsX() ? lastSrc.column(lastXAxisCol) : null;
   const rd = lastRightData;
   if (!rd) return xExtent(leftXs, lastSrc.rowCount);
-  if (diffMode !== 'original') return xExtent(leftXs, Math.min(lastSrc.rowCount, rd.src.rowCount));
+  if (diffMode !== 'original' && !aligned()) return xExtent(leftXs, Math.min(lastSrc.rowCount, rd.src.rowCount));
   const useRightColAsX = rd.selectedCols.includes(rd.xAxisCol) && (rd.xAxisIsOriginal ?? true);
   const ranges = [
     xExtent(leftXs, lastSrc.rowCount),
@@ -549,13 +643,12 @@ function buildDatasets(xMin: number, xMax: number, buckets: number): any[] {
 const viewportPlugin = {
   id: 'viewportBox',
   afterDraw(chart: any) {
-    const n = lastSrc.rowCount;
-    if (n === 0 || !chart.scales.x) return;
+    if (!chart.scales.x) return;
+    const span = rowsXSpan(viewportStartRow, viewportEndRow);
+    if (!span) return;
     const xScale = chart.scales.x;
-    const si = Math.max(0, viewportStartRow);
-    const ei = Math.min(n - 1, viewportEndRow);
-    const startX = xScale.getPixelForValue(rowX(si) || 0);
-    const endX = xScale.getPixelForValue(rowX(ei) || 0);
+    const startX = xScale.getPixelForValue(span.min);
+    const endX = xScale.getPixelForValue(span.max);
     if (endX <= startX) return;
     const { top, bottom } = chart.chartArea;
     const ctx = chart.ctx;
@@ -877,9 +970,17 @@ function updateYValues(): void {
   const rightCols = getRightDataCols();
   const sections: string[] = [];
   const L = lastSrc;
-  const hasR = (r: number) => !!rd && r < rd.src.rowCount;
-  const numL = (r: number, c: number) => L.column(c)[r];
-  const numR = (r: number, c: number | undefined) => c !== undefined && rd ? rd.src.column(c)[r] : NaN;
+  // r: a graph row, read through each side's own row at it (time-aligned files).
+  const hasR = (r: number) => !!rd && sideRow('right', r) >= 0;
+  const numL = (r: number, c: number) => { const lr = sideRow('left', r); return lr >= 0 ? L.column(c)[lr] : NaN; };
+  const numR = (r: number, c: number | undefined) => {
+    const rr = sideRow('right', r);
+    return c !== undefined && rd && rr >= 0 ? rd.src.column(c)[rr] : NaN;
+  };
+  const cellL = (r: number, c: number) => { const lr = sideRow('left', r); return lr >= 0 ? L.cell(lr, c) : '–'; };
+  const cellR = (r: number, c: number) => { const rr = sideRow('right', r); return rd && rr >= 0 ? rd.src.cell(rr, c) : '–'; };
+  // The time at a graph row: the left file's, or the right one's where only it has a sample.
+  const cellX = (r: number) => (sideRow('left', r) >= 0 || !rd ? cellL(r, lastXAxisCol) : cellR(r, rd.xAxisCol));
   const diffOf = (lf: number, rf: number) =>
     diffMode === 'R-L' ? rf - lf : diffMode === '|L-R|' ? Math.abs(lf - rf) : lf - rf;
   const diffPrefix = diffMode === '|L-R|' ? '|Δ|' : 'Δ';
@@ -893,8 +994,7 @@ function updateYValues(): void {
     const pair = (l: string, r: string) => `${l} ↔ ${r}`;
     const rows: string[][] = [];
     if (useColAsX) {
-      rows.push([lastHeaders[lastXAxisCol], L.cell(r1, lastXAxisCol), L.cell(r2, lastXAxisCol),
-        fmt(numL(r2, lastXAxisCol) - numL(r1, lastXAxisCol))]);
+      rows.push([lastHeaders[lastXAxisCol], cellX(r1), cellX(r2), fmt(rowX(r2) - rowX(r1))]);
     } else {
       rows.push(['Row', String(r1 + 1), String(r2 + 1), String(r2 - r1)]);
     }
@@ -906,10 +1006,10 @@ function updateYValues(): void {
         const d2 = diffOf(numL(r2, c), numR(r2, rc));
         rows.push([`${diffPrefix}${name}`, fmt(d1), fmt(d2), fmt(d2 - d1)]);
       } else if (bothR) {
-        const v = (r: number) => pair(L.cell(r, c), rc !== undefined ? rd!.src.cell(r, rc) : '–');
+        const v = (r: number) => pair(cellL(r, c), rc !== undefined ? cellR(r, rc) : '–');
         rows.push([name, v(r1), v(r2), pair(fmt(numL(r2, c) - numL(r1, c)), fmt(numR(r2, rc) - numR(r1, rc)))]);
       } else {
-        rows.push([name, L.cell(r1, c), L.cell(r2, c), fmt(numL(r2, c) - numL(r1, c))]);
+        rows.push([name, cellL(r1, c), cellL(r2, c), fmt(numL(r2, c) - numL(r1, c))]);
       }
     });
     renderCrosshairTable({ head: [1, 2, 'Δ'], rows });
@@ -919,7 +1019,7 @@ function updateYValues(): void {
     const row = (r1 ?? r2)!;
     const fmt = (v: number) => (isFinite(v) ? formatNum(v) : '–');
     const rows: string[][] = [useColAsX
-      ? [lastHeaders[lastXAxisCol], L.cell(row, lastXAxisCol)]
+      ? [lastHeaders[lastXAxisCol], cellX(row)]
       : ['Row', String(row + 1)]];
     dataCols.forEach((c, i) => {
       const name = lastHeaders[c];
@@ -927,9 +1027,9 @@ function updateYValues(): void {
       if (diffMode !== 'original' && hasR(row)) {
         rows.push([`${diffPrefix}${name}`, fmt(diffOf(numL(row, c), numR(row, rc)))]);
       } else if (hasR(row)) {
-        rows.push([name, `${L.cell(row, c)} ↔ ${rc !== undefined ? rd!.src.cell(row, rc) : '–'}`]);
+        rows.push([name, `${cellL(row, c)} ↔ ${rc !== undefined ? cellR(row, rc) : '–'}`]);
       } else {
-        rows.push([name, L.cell(row, c)]);
+        rows.push([name, cellL(row, c)]);
       }
     });
     renderCrosshairTable({ head: [which], rows });
@@ -1196,12 +1296,18 @@ function nearestPointAtPixel(px: number): DataPoint | null {
   if (dataX === undefined || !isFinite(dataX)) return null;
   let best: DataPoint | null = null;
   let bestDist = Infinity;
+  let bestSeries: Series | null = null;
   for (const s of buildSeries()) {
     for (let i = 0; i < s.n; i++) {
       const x = seriesX(s, i);
       const d = Math.abs(x - dataX);
-      if (d < bestDist && isFinite(s.ys[i])) { bestDist = d; best = { x, y: s.ys[i], rowIdx: i }; }
+      if (d < bestDist && isFinite(s.ys[i])) { bestDist = d; best = { x, y: s.ys[i], rowIdx: i }; bestSeries = s; }
     }
+  }
+  // rowIdx: the graph row (a right-side point's own row means another row
+  // once the files are aligned by time).
+  if (best && bestSeries) {
+    best.rowIdx = bestSeries.rows ? bestSeries.rows[best.rowIdx] : graphRowOf(bestSeries.side, best.rowIdx);
   }
   return best;
 }
@@ -1968,12 +2074,12 @@ export function updateViewport(startRow: number, endRow: number): void {
   viewportEndRow = endRow;
   if (!chartInstance) return;
 
-  if (zoomXMin !== null && zoomXMax !== null) {
-    const n = lastSrc.rowCount;
-    const si = Math.max(0, startRow);
-    const ei = Math.min(n - 1, endRow);
-    const boxMin = rowX(si) || 0;
-    const boxMax = rowX(ei) || 0;
+  // Rows without an x (past the end of the shorter file, a non-numeric time)
+  // are skipped: taking them as x = 0 dragged the zoom window to 0.
+  const span = zoomXMin !== null && zoomXMax !== null ? rowsXSpan(startRow, endRow) : null;
+  if (span && zoomXMin !== null && zoomXMax !== null) {
+    const boxMin = span.min;
+    const boxMax = span.max;
     const zoomSpan = zoomXMax - zoomXMin;
     let panned = false;
     if (boxMax - boxMin > zoomSpan) {
@@ -2109,7 +2215,7 @@ export function renderFFTPaneFromGraph(): void {
   if (zoomXMin !== null && zoomXMax !== null) {
     rows = [];
     for (let i = 0; i < lastSrc.rowCount; i++) {
-      const x = rowX(i);
+      const x = leftRowX(i);
       if (isFinite(x) && x >= zoomXMin && x <= zoomXMax) rows.push(i);
     }
   }
