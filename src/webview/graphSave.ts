@@ -17,6 +17,8 @@ export function initGraphSave(post: (msg: object) => void): void {
   const pop = document.getElementById('graph-save-popover')!;
   const sizeSel = document.getElementById('sel-save-size') as HTMLSelectElement;
   const minimapChk = document.getElementById('chk-save-minimap') as HTMLInputElement;
+  // Off by default: no crosshair lines or value table in the figure.
+  const crosshairsChk = document.getElementById('chk-save-crosshairs') as HTMLInputElement;
   const close = () => pop.classList.add('hidden');
 
   btn.addEventListener('click', e => {
@@ -41,7 +43,7 @@ export function initGraphSave(post: (msg: object) => void): void {
       if (!cur) return;
       size = { width: Math.round(cur.width), height: Math.round(cur.height), pixelRatio: window.devicePixelRatio || 1 };
     }
-    const opts: GraphExportOptions = { ...size, minimap: minimapChk.checked };
+    const opts: GraphExportOptions = { ...size, minimap: minimapChk.checked, crosshairs: crosshairsChk.checked };
     const dataUrl = exportGraphPng(opts);
     if (dataUrl) post({ type: 'saveGraphImage', dataUrl });
   });

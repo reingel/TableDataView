@@ -1629,7 +1629,11 @@ export type GraphExportOptions = {
   width: number; height: number;   // logical (CSS) px
   pixelRatio: number;              // output px per CSS px
   minimap: boolean;
+  crosshairs: boolean;             // the crosshair lines and their value table
 };
+
+// Whether the export being drawn includes the crosshairs (lines and value table).
+let exportCrosshairs = false;
 
 export function getGraphCanvasSize(): { width: number; height: number } | null {
   return chartInstance ? { width: chartInstance.width, height: chartInstance.height } : null;
@@ -1637,7 +1641,7 @@ export function getGraphCanvasSize(): { width: number; height: number } | null {
 
 // Renders the current graph (same series and visible x/y range) onto an
 // offscreen canvas in a light, print-friendly style and returns a PNG data URL.
-// The crosshairs and their value table are drawn too; the other interactive
+// The crosshairs and their value table are drawn when asked; the other interactive
 // overlays (table viewport box, drag selection, hover highlight) are left out.
 // Crosshair lines and their value table, as on screen, in colours for the
 // export's white background.
@@ -1699,6 +1703,7 @@ function drawExportCrosshairTable(chart: any, table: CrosshairTableSpec): void {
 const exportCrosshairPlugin = {
   id: 'exportCrosshairs',
   afterDraw(chart: any) {
+    if (!exportCrosshairs) return;
     const { ctx, chartArea: a, scales } = chart;
     if (!scales.x) return;
     [crosshairDataX, crosshair2DataX].forEach((x, i) => {
@@ -1722,6 +1727,7 @@ const exportCrosshairPlugin = {
 
 export function exportGraphPng(opts: GraphExportOptions): string | null {
   if (!chartInstance) return null;
+  exportCrosshairs = opts.crosshairs;
   const xs = chartInstance.scales.x, ys = chartInstance.scales.y;
   const TEXT = '#222';
   const GRID = 'rgba(0,0,0,0.12)';

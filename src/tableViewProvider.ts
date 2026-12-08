@@ -663,6 +663,7 @@ export class TableViewProvider {
           </select>
         </label>
         <label class="chk"><input type="checkbox" id="chk-save-minimap"> Show minimap</label>
+        <label class="chk"><input type="checkbox" id="chk-save-crosshairs"> Show crosshair &amp; table</label>
         <div class="buttons">
           <button id="btn-save-graph-cancel">Cancel</button>
           <button id="btn-save-graph-ok">Save…</button>
