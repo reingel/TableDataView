@@ -1366,13 +1366,22 @@ function initPane(side: Side, data: TableFile): void {
 
 // ---- Scroll ----
 
-function syncViewport(): void {
+let lastStartRow = -1;
+let lastEndRow = -1;
+
+function syncViewport(force = false): void {
   const graphContainer = document.getElementById('graph-container')!;
   if (graphContainer.classList.contains('hidden')) return;
   const pane = document.getElementById('left-pane')!;
   const rh = ROW_HEIGHT;
   const startRow = Math.floor(pane.scrollTop / rh);
   const endRow = Math.ceil((pane.scrollTop + pane.clientHeight) / rh);
+  // Only a change of the visible rows concerns the graph: a horizontal scroll
+  // (e.g. revealing the columns of a saved selection picked in the pull-down)
+  // must not pan / zoom it. force: the graph was just (re)opened.
+  if (!force && startRow === lastStartRow && endRow === lastEndRow) return;
+  lastStartRow = startRow;
+  lastEndRow = endRow;
   updateViewport(startRow, endRow);
 }
 
@@ -2086,7 +2095,7 @@ function showGraph(): void {
     { headers: rightData.headers, src: graphSource('right'), selectedCols: Array.from(selectedCols.right), xAxisCol: xAxisCol.right, xAxisIsOriginal: isXAxisOriginal('right') },
     isXAxisOriginal('left')
   );
-  syncViewport();
+  syncViewport(true);
   document.getElementById('btn-show-graph')!.classList.add('active');
 }
 
