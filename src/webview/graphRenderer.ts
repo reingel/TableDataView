@@ -2037,6 +2037,14 @@ function redraw(): void {
             display: legendDisplay,
             position: legendPosition,
             labels: { filter: (item: any) => item.text !== '' },
+            // Pointing at a legend entry lights up its line, as hovering its
+            // column in the table does.
+            onHover: (_e: any, item: any, legend: any) => {
+              const ds = legend.chart.data.datasets[item.datasetIndex];
+              if (!ds) return;
+              setHoveredColumns(ds._side === 'right' ? null : ds._col, ds._side === 'right' ? ds._col : null);
+            },
+            onLeave: () => setHoveredColumns(null, null),
           },
           tooltip: { enabled: false },
         },
